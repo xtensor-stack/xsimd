@@ -18,6 +18,20 @@
    }
    </style>
 
+From 9.x to 10.x
+================
+
+Replacing ``xsimd::transform``
+------------------------------
+
+``xsimd::transform`` was removed in version 10.0.0 because STL-like algorithms
+are outside the scope of xsimd's SIMD primitives.
+
+Use an explicit loop that loads a batch, applies the operation, and stores the
+result. Handle any remaining elements with a scalar loop. This also lets you
+choose aligned or unaligned memory access for your containers. See
+:ref:`Writing Vectorized Code` for a complete example, including the scalar tail.
+
 From 7.x to 8.x
 ===============
 
