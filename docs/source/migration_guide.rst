@@ -30,10 +30,12 @@ are outside the scope of xsimd's SIMD primitives.
 For STL-like vectorized algorithms, see the separate
 `xsimd-algorithm <https://github.com/xtensor-stack/xsimd-algorithm/>`_ project.
 
-Use an explicit loop that loads a batch, applies the operation, and stores the
-result. Handle any remaining elements with a scalar loop. This also lets you
-choose aligned or unaligned memory access for your containers. See
-:ref:`Writing Vectorized Code` for a complete example, including the scalar tail.
+Otherwise, ``xsimd::transform`` can be replaced by a loop over the input, one
+batch at a time: each iteration loads a batch, applies the operation to it, and
+stores the result. The elements left over when the size is not a multiple of the
+batch size are processed by a scalar loop. Writing this loop explicitly also
+makes the choice between aligned and unaligned memory accesses visible.
+:ref:`Writing Vectorized Code` shows a complete example.
 
 From 7.x to 8.x
 ===============
