@@ -128,6 +128,18 @@ namespace xsimd
             return detail::batch_cast(self, out, A {}, detail::conversion_type<A, T_in, T_out> {});
         }
 
+        template <class A_out, class T_out, class T_in, class A_in>
+        XSIMD_INLINE batch<T_out, A_out> batch_cast(batch<T_in, A_in> const& self, batch<T_out, A_out> const&, requires_arch<common>, requires_arch<common>) noexcept
+        {
+            static_assert(batch<T_in, A_in>::size == batch<T_out, A_out>::size, "compatible sizes");
+            alignas(A_in::alignment()) T_in buffer_in[batch<T_in, A_in>::size];
+            alignas(A_out::alignment()) T_out buffer_out[batch<T_out, A_out>::size];
+            self.store_aligned(buffer_in);
+            for (size_t i = 0; i < batch<T_in, A_in>::size; ++i)
+                buffer_out[i] = static_cast<T_out>(buffer_in[i]);
+            return batch<T_out, A_out>::load_aligned(buffer_out);
+        }
+
         // bitofsign
         template <class A, class T>
         XSIMD_INLINE batch<T, A> bitofsign(batch<T, A> const& self, requires_arch<common>) noexcept

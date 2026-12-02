@@ -50,6 +50,22 @@ Conversion:
 | :cpp:func:`widen`                     | per slot conversion to twice as big type           |
 +---------------------------------------+----------------------------------------------------+
 
+The form ``batch_cast<T>(input)`` uses the input batch's architecture. To convert
+between batches with different architectures, specify the destination architecture
+as a second template argument. The batches must have the same number of lanes.
+For example, with AVX2 enabled:
+
+.. code-block:: c++
+
+    using input_batch = xsimd::make_sized_batch_t<int32_t, 8>;
+    using output_batch = xsimd::make_sized_batch_t<int16_t, 8>;
+    const input_batch input(1, 2, 3, 4, 5, 6, 7, 8);
+    const auto output = xsimd::batch_cast<int16_t, output_batch::arch_type>(input);
+
+Each output lane is the scalar ``static_cast<int16_t>`` of the corresponding input
+lane. Out-of-range floating-point to integer conversions have the same restrictions
+as scalar ``static_cast``.
+
 ----
 
 .. doxygengroup:: batch_conversion
