@@ -16,6 +16,100 @@
 
 #include <random>
 
+namespace
+{
+    template <class B_in, class B_out>
+    void check_cross_arch_cast()
+    {
+        using T_in = typename B_in::value_type;
+        using T_out = typename B_out::value_type;
+        using A_out = typename B_out::arch_type;
+        constexpr int values[] = { -32768, 32767, -129, 255, -1, 0, 128, 256 };
+        std::array<T_in, B_in::size> input;
+        for (size_t i = 0; i < input.size(); ++i)
+        {
+            input[i] = static_cast<T_in>(values[i % 8]);
+            if constexpr (std::is_floating_point_v<T_in>)
+                input[i] += T_in(0.5);
+        }
+        if constexpr (std::is_integral_v<T_in>)
+        {
+            input.front() = std::numeric_limits<T_in>::lowest();
+            input.back() = std::numeric_limits<T_in>::max();
+        }
+        const auto source = B_in::load_unaligned(input.data());
+        const auto result = xsimd::batch_cast<T_out, A_out>(source);
+        static_assert(std::is_same_v<std::decay_t<decltype(result)>, B_out>);
+        static_assert(noexcept(xsimd::batch_cast<T_out, A_out>(source)));
+        for (size_t i = 0; i < input.size(); ++i)
+        {
+            INFO("lane ", i);
+            CHECK_EQ(result.get(i), static_cast<T_out>(input[i]));
+        }
+    }
+
+#if XSIMD_WITH_AVX2 || XSIMD_WITH_EMULATED
+    template <class Wide, class Narrow>
+    void check_cross_arch_casts()
+    {
+        check_cross_arch_cast<xsimd::batch<int32_t, Wide>, xsimd::batch<int16_t, Narrow>>();
+        check_cross_arch_cast<xsimd::batch<int16_t, Narrow>, xsimd::batch<int32_t, Wide>>();
+        check_cross_arch_cast<xsimd::batch<int32_t, Wide>, xsimd::batch<uint16_t, Narrow>>();
+        check_cross_arch_cast<xsimd::batch<uint16_t, Narrow>, xsimd::batch<uint32_t, Wide>>();
+        check_cross_arch_cast<xsimd::batch<int64_t, Wide>, xsimd::batch<int32_t, Narrow>>();
+        check_cross_arch_cast<xsimd::batch<int32_t, Narrow>, xsimd::batch<int64_t, Wide>>();
+        check_cross_arch_cast<xsimd::batch<double, Wide>, xsimd::batch<float, Narrow>>();
+        check_cross_arch_cast<xsimd::batch<float, Narrow>, xsimd::batch<double, Wide>>();
+        check_cross_arch_cast<xsimd::batch<double, Wide>, xsimd::batch<int32_t, Narrow>>();
+        check_cross_arch_cast<xsimd::batch<int32_t, Narrow>, xsimd::batch<double, Wide>>();
+        check_cross_arch_cast<xsimd::batch<uint16_t, Wide>, xsimd::batch<uint8_t, Narrow>>();
+        check_cross_arch_cast<xsimd::batch<int16_t, Wide>, xsimd::batch<int8_t, Narrow>>();
+    }
+
+    TEST_CASE("[cross architecture batch cast]")
+    {
+#if XSIMD_WITH_AVX2
+        SUBCASE("AVX2 and 128-bit batches")
+        {
+            check_cross_arch_casts<xsimd::avx2, xsimd::avx2_128>();
+        }
+#endif
+#if XSIMD_WITH_EMULATED
+        SUBCASE("emulated 128-bit and 256-bit batches")
+        {
+            check_cross_arch_casts<xsimd::emulated<256>, xsimd::emulated<128>>();
+        }
+        SUBCASE("emulated 256-bit and 512-bit batches")
+        {
+            check_cross_arch_casts<xsimd::emulated<512>, xsimd::emulated<256>>();
+        }
+        SUBCASE("native and emulated batches")
+        {
+            using native_batch = xsimd::batch<int32_t>;
+            using emulated_batch = xsimd::batch<int32_t, xsimd::emulated<native_batch::size * 32>>;
+            check_cross_arch_cast<native_batch, emulated_batch>();
+            check_cross_arch_cast<emulated_batch, native_batch>();
+        }
+#endif
+    }
+#endif
+
+    TEST_CASE("[explicit batch cast architecture]")
+    {
+        using A = xsimd::default_arch;
+        check_cross_arch_cast<xsimd::batch<int32_t, A>, xsimd::batch<float, A>>();
+        check_cross_arch_cast<xsimd::batch<int32_t, A>, xsimd::batch<int32_t, A>>();
+        const xsimd::batch<int32_t, A> source(42);
+        const auto inferred = xsimd::batch_cast<float>(source);
+        const auto explicit_source = xsimd::batch_cast<float, int32_t>(source);
+        const auto fully_explicit = xsimd::batch_cast<float, int32_t, A>(source);
+        xsimd::batch<float, A> (*function)(const xsimd::batch<int32_t, A>&) noexcept = &xsimd::batch_cast<float, int32_t, A>;
+        CHECK_UNARY(xsimd::all(inferred == explicit_source));
+        CHECK_UNARY(xsimd::all(inferred == fully_explicit));
+        CHECK_UNARY(xsimd::all(inferred == function(source)));
+    }
+}
+
 #if !XSIMD_WITH_NEON || XSIMD_WITH_NEON64
 namespace detail
 {
