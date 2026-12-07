@@ -23,7 +23,10 @@ namespace
     {
         using T_in = typename B_in::value_type;
         using T_out = typename B_out::value_type;
+        using A_in = typename B_in::arch_type;
         using A_out = typename B_out::arch_type;
+        INFO("source architecture: ", A_in::name());
+        INFO("destination architecture: ", A_out::name());
         constexpr int values[] = { -32768, 32767, -129, 255, -1, 0, 128, 256 };
         std::array<T_in, B_in::size> input;
         for (size_t i = 0; i < input.size(); ++i)
@@ -48,7 +51,46 @@ namespace
         }
     }
 
-#if XSIMD_WITH_AVX2 || XSIMD_WITH_EMULATED
+    template <class A, class T_in, class T_out>
+    void check_sized_cast()
+    {
+        if constexpr (xsimd::has_simd_register_v<T_in, A>)
+        {
+            using B_in = xsimd::batch<T_in, A>;
+            using B_out = xsimd::make_sized_batch_t<T_out, B_in::size>;
+            if constexpr (!std::is_void_v<B_out>)
+            {
+                check_cross_arch_cast<B_in, B_out>();
+                check_cross_arch_cast<B_out, B_in>();
+            }
+        }
+    }
+
+    struct check_native_casts
+    {
+        template <class A>
+        void operator()(A) const
+        {
+            check_sized_cast<A, int32_t, int16_t>();
+            check_sized_cast<A, int32_t, uint16_t>();
+            check_sized_cast<A, uint32_t, uint16_t>();
+            check_sized_cast<A, int64_t, int32_t>();
+            check_sized_cast<A, uint64_t, uint32_t>();
+            check_sized_cast<A, double, float>();
+            check_sized_cast<A, double, int32_t>();
+            check_sized_cast<A, uint16_t, uint8_t>();
+            check_sized_cast<A, int16_t, int8_t>();
+            check_sized_cast<A, int32_t, float>();
+            check_sized_cast<A, int32_t, int32_t>();
+        }
+    };
+
+    TEST_CASE("[cross architecture batch cast]")
+    {
+        xsimd::supported_architectures::for_each(check_native_casts {});
+    }
+
+#if XSIMD_WITH_EMULATED
     template <class Wide, class Narrow>
     void check_cross_arch_casts()
     {
@@ -66,15 +108,8 @@ namespace
         check_cross_arch_cast<xsimd::batch<int16_t, Wide>, xsimd::batch<int8_t, Narrow>>();
     }
 
-    TEST_CASE("[cross architecture batch cast]")
+    TEST_CASE("[emulated cross architecture batch cast]")
     {
-#if XSIMD_WITH_AVX2
-        SUBCASE("AVX2 and 128-bit batches")
-        {
-            check_cross_arch_casts<xsimd::avx2, xsimd::avx2_128>();
-        }
-#endif
-#if XSIMD_WITH_EMULATED
         SUBCASE("emulated 128-bit and 256-bit batches")
         {
             check_cross_arch_casts<xsimd::emulated<256>, xsimd::emulated<128>>();
@@ -90,7 +125,6 @@ namespace
             check_cross_arch_cast<native_batch, emulated_batch>();
             check_cross_arch_cast<emulated_batch, native_batch>();
         }
-#endif
     }
 #endif
 
