@@ -59,7 +59,7 @@ of lanes.
 The form ``batch_cast<T>(input)`` uses the input batch's architecture. To convert
 between batches with different architectures, specify the destination architecture
 as a second template argument. The batches must have the same number of lanes.
-For example, with AVX2 enabled:
+For example, when the target provides batches with these lane counts:
 
 .. code-block:: c++
 
@@ -72,14 +72,13 @@ Each output lane is the scalar ``static_cast<int16_t>`` of the corresponding inp
 lane. Out-of-range floating-point to integer conversions have the same restrictions
 as scalar ``static_cast``.
 
-``widen`` converts to an element type twice as large and returns two batches on
-the input architecture, each with half as many lanes. An explicit-architecture
+See :cpp:func:`widen` for conversion to twice-as-large elements in two batches on
+the input architecture. An explicit-architecture
 ``batch_cast`` can instead keep all lanes in one batch when a suitable wider
 register is available; it does not split the result into two batches.
 
-``compress`` packs the lanes selected by a mask at the front of a batch and zeroes
-the remaining lanes. It changes neither the element type nor the architecture,
-and does not perform a numeric conversion.
+See :cpp:func:`compress` for mask-based lane packing, which does not change the
+element type or architecture and does not perform a numeric conversion.
 
 ----
 

@@ -490,6 +490,17 @@ namespace xsimd
             return self.data;
         }
 
+        // batch_cast
+        template <class A_out, class T_out, class T_in, class A_in,
+                  class = std::enable_if_t<std::is_integral_v<T_in> && std::is_integral_v<T_out> && sizeof(T_in) == 2 * sizeof(T_out) && sizeof(T_in) >= 4>>
+        XSIMD_INLINE batch<T_out, A_out> batch_cast(batch<T_in, A_in> const& self, batch<T_out, A_out> const&, requires_arch<avx512f>, requires_arch<avx2>) noexcept
+        {
+            if constexpr (sizeof(T_in) == 8)
+                return _mm512_cvtepi64_epi32(self);
+            else
+                return _mm512_cvtepi32_epi16(self);
+        }
+
         // bitwise_and
         template <class A>
         XSIMD_INLINE batch<float, A> bitwise_and(batch<float, A> const& self, batch<float, A> const& other, requires_arch<avx512f>) noexcept
