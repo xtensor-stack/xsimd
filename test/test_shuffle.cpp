@@ -478,6 +478,23 @@ TEST_CASE_TEMPLATE("[expand]", B, XSIMD_EXPAND_TYPES)
     }
 }
 
+// A local matrix with constant row indices: GCC kept the untransposed rows
+// when transpose cast batch<T>* to another batch type.
+template <class B, size_t... I>
+void check_transpose_local(std::array<typename B::value_type, B::size * B::size> const& in, std::index_sequence<I...>)
+{
+    constexpr size_t size = B::size;
+    std::array<typename B::value_type, size * size> out;
+    std::array<B, size> b_matrix;
+    ((b_matrix[I] = B::load_unaligned(&in[I * size])), ...);
+    INFO("transpose local");
+    xsimd::transpose(b_matrix.data(), b_matrix.data() + size);
+    (b_matrix[I].store_unaligned(&out[I * size]), ...);
+    for (size_t i = 0; i < size; ++i)
+        for (size_t j = 0; j < size; ++j)
+            CHECK_EQ(out[i * size + j], in[j * size + i]);
+}
+
 template <class B>
 struct shuffle_test
 {
@@ -639,6 +656,15 @@ struct shuffle_test
         }
     }
 
+    void transpose_local()
+    {
+        std::array<value_type, size * size> in;
+        // k >> 8 keeps the rows distinct when 8-bit values wrap (32 and 64 lanes).
+        for (size_t k = 0; k < in.size(); ++k)
+            in[k] = static_cast<value_type>(k + (k >> 8));
+        check_transpose_local<B>(in, std::make_index_sequence<size>());
+    }
+
     void select()
     {
         B b_lhs = B::load_unaligned(lhs.data());
@@ -744,6 +770,10 @@ TEST_CASE_TEMPLATE("[shuffle]", B, XSIMD_SHUFFLE_TYPES)
     {
         Test.transpose();
     }
+    SUBCASE("transpose local")
+    {
+        Test.transpose_local();
+    }
     SUBCASE("zip")
     {
         Test.zip();
@@ -757,6 +787,20 @@ TEST_CASE_TEMPLATE("[small integer transpose]", B, xsimd::batch<uint16_t>, xsimd
     {
         Test.transpose();
     }
+    SUBCASE("transpose local")
+    {
+        Test.transpose_local();
+    }
+}
+
+TEST_CASE_TEMPLATE("[complex transpose]", B, BATCH_COMPLEX_TYPES)
+{
+    using value_type = typename B::value_type;
+    using real_type = typename value_type::value_type;
+    std::array<value_type, B::size * B::size> in;
+    for (size_t k = 0; k < in.size(); ++k)
+        in[k] = value_type(static_cast<real_type>(k), -static_cast<real_type>(k));
+    check_transpose_local<B>(in, std::make_index_sequence<B::size>());
 }
 
 #if (XSIMD_WITH_SSE2 && !XSIMD_WITH_AVX)

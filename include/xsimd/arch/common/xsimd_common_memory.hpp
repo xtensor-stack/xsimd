@@ -997,48 +997,80 @@ namespace xsimd
         }
 
         // transpose
+        namespace detail
+        {
+            template <bool Hi, class W, class A>
+            XSIMD_INLINE batch<W, A> zip_half(batch<W, A> const& lhs, batch<W, A> const& rhs) noexcept
+            {
+                if constexpr (Hi)
+                    return zip_hi(lhs, rhs);
+                else
+                    return zip_lo(lhs, rhs);
+            }
+
+            // One zip stage on W lanes. In each block of B = batch<W, A>::size rows,
+            // rows 2k and 2k + 1 give zip_lo at row k and zip_hi at row k + B / 2.
+            template <class W, class T, class A, size_t... I>
+            XSIMD_INLINE std::array<batch<T, A>, sizeof...(I)> zip_stage(batch<T, A> const* r, std::index_sequence<I...>) noexcept
+            {
+                constexpr size_t B = batch<W, A>::size;
+                return { bit_cast<batch<T, A>>(zip_half<(I % B >= B / 2)>(bit_cast<batch<W, A>>(r[I / B * B + 2 * (I % (B / 2))]),
+                                                                          bit_cast<batch<W, A>>(r[I / B * B + 2 * (I % (B / 2)) + 1])))... };
+            }
+
+            // One half (Hi) of the second stage on the block r, then all later stages, then the store.
+            template <bool Hi, class W, class... Ws, class T, class A, size_t... K>
+            XSIMD_INLINE void zip_group(batch<T, A>* out, batch<T, A> const* r, std::index_sequence<K...> rows) noexcept
+            {
+                std::array<batch<T, A>, sizeof...(K)> g { bit_cast<batch<T, A>>(zip_half<Hi>(bit_cast<batch<W, A>>(r[2 * K]), bit_cast<batch<W, A>>(r[2 * K + 1])))... };
+                ((g = zip_stage<Ws>(g.data(), rows)), ...);
+                ((out[K] = g[K]), ...);
+            }
+
+            template <class... Ws, class T, class A, size_t N, size_t... Q, size_t... K>
+            XSIMD_INLINE void zip_groups(batch<T, A>* out, std::array<batch<T, A>, N> const& s, std::index_sequence<Q...>, std::index_sequence<K...> rows) noexcept
+            {
+                (zip_group<Q % 2 == 1, Ws...>(out + Q * sizeof...(K), s.data() + Q / 2 * (N / 2), rows), ...);
+            }
+
+            // Transpose of a 128-bit matrix: one zip stage for each lane type, narrowest first.
+            // The first stage reads all rows before the first store, so the transpose works in place.
+            // The four row groups then go through the later stages one at a time, as in the unrolled form.
+            template <class W, class... Ws, class T, class A, size_t... I>
+            XSIMD_INLINE void transpose_zip(batch<T, A>* matrix_begin, std::index_sequence<I...> rows) noexcept
+            {
+                zip_groups<Ws...>(matrix_begin, zip_stage<W>(matrix_begin, rows), std::make_index_sequence<4>(), std::make_index_sequence<sizeof...(I) / 4>());
+            }
+
+            // 8x8 transpose of 16-bit lanes, for either signedness.
+            template <class T, class A>
+            XSIMD_INLINE void transpose_16bit(batch<T, A>* matrix_begin) noexcept
+            {
+                transpose_zip<T, int32_t, int64_t>(matrix_begin, std::make_index_sequence<8>());
+            }
+
+            // 16x16 transpose of 8-bit lanes, for either signedness.
+            template <class T, class A>
+            XSIMD_INLINE void transpose_8bit(batch<T, A>* matrix_begin) noexcept
+            {
+                transpose_zip<T, int16_t, int32_t, int64_t>(matrix_begin, std::make_index_sequence<16>());
+            }
+        }
+
         template <class A, class = std::enable_if_t<batch<int16_t, A>::size == 8>>
         XSIMD_INLINE void transpose(batch<int16_t, A>* matrix_begin, batch<int16_t, A>* matrix_end, requires_arch<common>) noexcept
         {
             assert((matrix_end - matrix_begin == batch<int16_t, A>::size) && "correctly sized matrix");
             (void)matrix_end;
-            auto l0 = zip_lo(matrix_begin[0], matrix_begin[1]);
-            auto l1 = zip_lo(matrix_begin[2], matrix_begin[3]);
-            auto l2 = zip_lo(matrix_begin[4], matrix_begin[5]);
-            auto l3 = zip_lo(matrix_begin[6], matrix_begin[7]);
-
-            auto l4 = zip_lo(bit_cast<batch<int32_t, A>>(l0), bit_cast<batch<int32_t, A>>(l1));
-            auto l5 = zip_lo(bit_cast<batch<int32_t, A>>(l2), bit_cast<batch<int32_t, A>>(l3));
-
-            auto l6 = zip_hi(bit_cast<batch<int32_t, A>>(l0), bit_cast<batch<int32_t, A>>(l1));
-            auto l7 = zip_hi(bit_cast<batch<int32_t, A>>(l2), bit_cast<batch<int32_t, A>>(l3));
-
-            auto h0 = zip_hi(matrix_begin[0], matrix_begin[1]);
-            auto h1 = zip_hi(matrix_begin[2], matrix_begin[3]);
-            auto h2 = zip_hi(matrix_begin[4], matrix_begin[5]);
-            auto h3 = zip_hi(matrix_begin[6], matrix_begin[7]);
-
-            auto h4 = zip_lo(bit_cast<batch<int32_t, A>>(h0), bit_cast<batch<int32_t, A>>(h1));
-            auto h5 = zip_lo(bit_cast<batch<int32_t, A>>(h2), bit_cast<batch<int32_t, A>>(h3));
-
-            auto h6 = zip_hi(bit_cast<batch<int32_t, A>>(h0), bit_cast<batch<int32_t, A>>(h1));
-            auto h7 = zip_hi(bit_cast<batch<int32_t, A>>(h2), bit_cast<batch<int32_t, A>>(h3));
-
-            matrix_begin[0] = bit_cast<batch<int16_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(l4), bit_cast<batch<int64_t, A>>(l5)));
-            matrix_begin[1] = bit_cast<batch<int16_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(l4), bit_cast<batch<int64_t, A>>(l5)));
-            matrix_begin[2] = bit_cast<batch<int16_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(l6), bit_cast<batch<int64_t, A>>(l7)));
-            matrix_begin[3] = bit_cast<batch<int16_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(l6), bit_cast<batch<int64_t, A>>(l7)));
-
-            matrix_begin[4] = bit_cast<batch<int16_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(h4), bit_cast<batch<int64_t, A>>(h5)));
-            matrix_begin[5] = bit_cast<batch<int16_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(h4), bit_cast<batch<int64_t, A>>(h5)));
-            matrix_begin[6] = bit_cast<batch<int16_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(h6), bit_cast<batch<int64_t, A>>(h7)));
-            matrix_begin[7] = bit_cast<batch<int16_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(h6), bit_cast<batch<int64_t, A>>(h7)));
+            detail::transpose_16bit(matrix_begin);
         }
 
-        template <class A>
+        template <class A, class = std::enable_if_t<batch<uint16_t, A>::size == 8>>
         XSIMD_INLINE void transpose(batch<uint16_t, A>* matrix_begin, batch<uint16_t, A>* matrix_end, requires_arch<common>) noexcept
         {
-            transpose(reinterpret_cast<batch<int16_t, A>*>(matrix_begin), reinterpret_cast<batch<int16_t, A>*>(matrix_end), A {});
+            assert((matrix_end - matrix_begin == batch<uint16_t, A>::size) && "correctly sized matrix");
+            (void)matrix_end;
+            detail::transpose_16bit(matrix_begin);
         }
 
         template <class A, class = std::enable_if_t<batch<int8_t, A>::size == 16>>
@@ -1046,89 +1078,15 @@ namespace xsimd
         {
             assert((matrix_end - matrix_begin == batch<int8_t, A>::size) && "correctly sized matrix");
             (void)matrix_end;
-            auto l0 = zip_lo(matrix_begin[0], matrix_begin[1]);
-            auto l1 = zip_lo(matrix_begin[2], matrix_begin[3]);
-            auto l2 = zip_lo(matrix_begin[4], matrix_begin[5]);
-            auto l3 = zip_lo(matrix_begin[6], matrix_begin[7]);
-            auto l4 = zip_lo(matrix_begin[8], matrix_begin[9]);
-            auto l5 = zip_lo(matrix_begin[10], matrix_begin[11]);
-            auto l6 = zip_lo(matrix_begin[12], matrix_begin[13]);
-            auto l7 = zip_lo(matrix_begin[14], matrix_begin[15]);
-
-            auto h0 = zip_hi(matrix_begin[0], matrix_begin[1]);
-            auto h1 = zip_hi(matrix_begin[2], matrix_begin[3]);
-            auto h2 = zip_hi(matrix_begin[4], matrix_begin[5]);
-            auto h3 = zip_hi(matrix_begin[6], matrix_begin[7]);
-            auto h4 = zip_hi(matrix_begin[8], matrix_begin[9]);
-            auto h5 = zip_hi(matrix_begin[10], matrix_begin[11]);
-            auto h6 = zip_hi(matrix_begin[12], matrix_begin[13]);
-            auto h7 = zip_hi(matrix_begin[14], matrix_begin[15]);
-
-            auto L0 = zip_lo(bit_cast<batch<int16_t, A>>(l0), bit_cast<batch<int16_t, A>>(l1));
-            auto L1 = zip_lo(bit_cast<batch<int16_t, A>>(l2), bit_cast<batch<int16_t, A>>(l3));
-            auto L2 = zip_lo(bit_cast<batch<int16_t, A>>(l4), bit_cast<batch<int16_t, A>>(l5));
-            auto L3 = zip_lo(bit_cast<batch<int16_t, A>>(l6), bit_cast<batch<int16_t, A>>(l7));
-
-            auto m0 = zip_lo(bit_cast<batch<int32_t, A>>(L0), bit_cast<batch<int32_t, A>>(L1));
-            auto m1 = zip_lo(bit_cast<batch<int32_t, A>>(L2), bit_cast<batch<int32_t, A>>(L3));
-            auto m2 = zip_hi(bit_cast<batch<int32_t, A>>(L0), bit_cast<batch<int32_t, A>>(L1));
-            auto m3 = zip_hi(bit_cast<batch<int32_t, A>>(L2), bit_cast<batch<int32_t, A>>(L3));
-
-            matrix_begin[0] = bit_cast<batch<int8_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(m0), bit_cast<batch<int64_t, A>>(m1)));
-            matrix_begin[1] = bit_cast<batch<int8_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(m0), bit_cast<batch<int64_t, A>>(m1)));
-            matrix_begin[2] = bit_cast<batch<int8_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(m2), bit_cast<batch<int64_t, A>>(m3)));
-            matrix_begin[3] = bit_cast<batch<int8_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(m2), bit_cast<batch<int64_t, A>>(m3)));
-
-            auto L4 = zip_hi(bit_cast<batch<int16_t, A>>(l0), bit_cast<batch<int16_t, A>>(l1));
-            auto L5 = zip_hi(bit_cast<batch<int16_t, A>>(l2), bit_cast<batch<int16_t, A>>(l3));
-            auto L6 = zip_hi(bit_cast<batch<int16_t, A>>(l4), bit_cast<batch<int16_t, A>>(l5));
-            auto L7 = zip_hi(bit_cast<batch<int16_t, A>>(l6), bit_cast<batch<int16_t, A>>(l7));
-
-            auto m4 = zip_lo(bit_cast<batch<int32_t, A>>(L4), bit_cast<batch<int32_t, A>>(L5));
-            auto m5 = zip_lo(bit_cast<batch<int32_t, A>>(L6), bit_cast<batch<int32_t, A>>(L7));
-            auto m6 = zip_hi(bit_cast<batch<int32_t, A>>(L4), bit_cast<batch<int32_t, A>>(L5));
-            auto m7 = zip_hi(bit_cast<batch<int32_t, A>>(L6), bit_cast<batch<int32_t, A>>(L7));
-
-            matrix_begin[4] = bit_cast<batch<int8_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(m4), bit_cast<batch<int64_t, A>>(m5)));
-            matrix_begin[5] = bit_cast<batch<int8_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(m4), bit_cast<batch<int64_t, A>>(m5)));
-            matrix_begin[6] = bit_cast<batch<int8_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(m6), bit_cast<batch<int64_t, A>>(m7)));
-            matrix_begin[7] = bit_cast<batch<int8_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(m6), bit_cast<batch<int64_t, A>>(m7)));
-
-            auto H0 = zip_lo(bit_cast<batch<int16_t, A>>(h0), bit_cast<batch<int16_t, A>>(h1));
-            auto H1 = zip_lo(bit_cast<batch<int16_t, A>>(h2), bit_cast<batch<int16_t, A>>(h3));
-            auto H2 = zip_lo(bit_cast<batch<int16_t, A>>(h4), bit_cast<batch<int16_t, A>>(h5));
-            auto H3 = zip_lo(bit_cast<batch<int16_t, A>>(h6), bit_cast<batch<int16_t, A>>(h7));
-
-            auto M0 = zip_lo(bit_cast<batch<int32_t, A>>(H0), bit_cast<batch<int32_t, A>>(H1));
-            auto M1 = zip_lo(bit_cast<batch<int32_t, A>>(H2), bit_cast<batch<int32_t, A>>(H3));
-            auto M2 = zip_hi(bit_cast<batch<int32_t, A>>(H0), bit_cast<batch<int32_t, A>>(H1));
-            auto M3 = zip_hi(bit_cast<batch<int32_t, A>>(H2), bit_cast<batch<int32_t, A>>(H3));
-
-            matrix_begin[8] = bit_cast<batch<int8_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(M0), bit_cast<batch<int64_t, A>>(M1)));
-            matrix_begin[9] = bit_cast<batch<int8_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(M0), bit_cast<batch<int64_t, A>>(M1)));
-            matrix_begin[10] = bit_cast<batch<int8_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(M2), bit_cast<batch<int64_t, A>>(M3)));
-            matrix_begin[11] = bit_cast<batch<int8_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(M2), bit_cast<batch<int64_t, A>>(M3)));
-
-            auto H4 = zip_hi(bit_cast<batch<int16_t, A>>(h0), bit_cast<batch<int16_t, A>>(h1));
-            auto H5 = zip_hi(bit_cast<batch<int16_t, A>>(h2), bit_cast<batch<int16_t, A>>(h3));
-            auto H6 = zip_hi(bit_cast<batch<int16_t, A>>(h4), bit_cast<batch<int16_t, A>>(h5));
-            auto H7 = zip_hi(bit_cast<batch<int16_t, A>>(h6), bit_cast<batch<int16_t, A>>(h7));
-
-            auto M4 = zip_lo(bit_cast<batch<int32_t, A>>(H4), bit_cast<batch<int32_t, A>>(H5));
-            auto M5 = zip_lo(bit_cast<batch<int32_t, A>>(H6), bit_cast<batch<int32_t, A>>(H7));
-            auto M6 = zip_hi(bit_cast<batch<int32_t, A>>(H4), bit_cast<batch<int32_t, A>>(H5));
-            auto M7 = zip_hi(bit_cast<batch<int32_t, A>>(H6), bit_cast<batch<int32_t, A>>(H7));
-
-            matrix_begin[12] = bit_cast<batch<int8_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(M4), bit_cast<batch<int64_t, A>>(M5)));
-            matrix_begin[13] = bit_cast<batch<int8_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(M4), bit_cast<batch<int64_t, A>>(M5)));
-            matrix_begin[14] = bit_cast<batch<int8_t, A>>(zip_lo(bit_cast<batch<int64_t, A>>(M6), bit_cast<batch<int64_t, A>>(M7)));
-            matrix_begin[15] = bit_cast<batch<int8_t, A>>(zip_hi(bit_cast<batch<int64_t, A>>(M6), bit_cast<batch<int64_t, A>>(M7)));
+            detail::transpose_8bit(matrix_begin);
         }
 
-        template <class A>
+        template <class A, class = std::enable_if_t<batch<uint8_t, A>::size == 16>>
         XSIMD_INLINE void transpose(batch<uint8_t, A>* matrix_begin, batch<uint8_t, A>* matrix_end, requires_arch<common>) noexcept
         {
-            transpose(reinterpret_cast<batch<int8_t, A>*>(matrix_begin), reinterpret_cast<batch<int8_t, A>*>(matrix_end), A {});
+            assert((matrix_end - matrix_begin == batch<uint8_t, A>::size) && "correctly sized matrix");
+            (void)matrix_end;
+            detail::transpose_8bit(matrix_begin);
         }
 
     }

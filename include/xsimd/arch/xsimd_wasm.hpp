@@ -1657,7 +1657,7 @@ namespace xsimd
         }
 
         // transpose
-        template <class A, class T>
+        template <class A, class T, std::enable_if_t<std::is_arithmetic_v<T>, int> = 0>
         XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, batch<T, A>* matrix_end, requires_arch<wasm>) noexcept
         {
             assert((matrix_end - matrix_begin == batch<T, A>::size) && "correctly sized matrix");

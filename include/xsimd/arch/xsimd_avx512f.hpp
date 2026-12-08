@@ -36,10 +36,6 @@ namespace xsimd
         XSIMD_INLINE batch<T, A> insert(batch<T, A> const& self, T val, index<I>, requires_arch<common>) noexcept;
         template <class A, class T, class ITy, ITy... Is>
         XSIMD_INLINE batch<T, A> swizzle(batch<T, A> const& self, batch_constant<ITy, A, Is...>, requires_arch<common>) noexcept;
-        template <class A>
-        XSIMD_INLINE void transpose(batch<uint16_t, A>* matrix_begin, batch<uint16_t, A>* matrix_end, requires_arch<common>) noexcept;
-        template <class A>
-        XSIMD_INLINE void transpose(batch<uint8_t, A>* matrix_begin, batch<uint8_t, A>* matrix_end, requires_arch<common>) noexcept;
 
         namespace detail
         {
@@ -2788,10 +2784,10 @@ namespace xsimd
         }
 
         // transpose
-        template <class A>
-        XSIMD_INLINE void transpose(batch<uint16_t, A>* matrix_begin, batch<uint16_t, A>* matrix_end, requires_arch<avx512f>) noexcept
+        template <class A, class T, detail::enable_sized_integral_t<T, 2> = 0>
+        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, batch<T, A>* matrix_end, requires_arch<avx512f>) noexcept
         {
-            assert((matrix_end - matrix_begin == batch<uint16_t, A>::size) && "correctly sized matrix");
+            assert((matrix_end - matrix_begin == batch<T, A>::size) && "correctly sized matrix");
             (void)matrix_end;
             batch<uint16_t, avx2> tmp_lo0[16];
             for (int i = 0; i < 16; ++i)
@@ -2818,16 +2814,11 @@ namespace xsimd
             for (int i = 0; i < 16; ++i)
                 matrix_begin[i + 16] = detail::merge_avx(tmp_lo1[i], tmp_hi1[i]);
         }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<int16_t, A>* matrix_begin, batch<int16_t, A>* matrix_end, requires_arch<avx512f>) noexcept
-        {
-            return transpose(reinterpret_cast<batch<uint16_t, A>*>(matrix_begin), reinterpret_cast<batch<uint16_t, A>*>(matrix_end), A {});
-        }
 
-        template <class A>
-        XSIMD_INLINE void transpose(batch<uint8_t, A>* matrix_begin, batch<uint8_t, A>* matrix_end, requires_arch<avx512f>) noexcept
+        template <class A, class T, detail::enable_sized_integral_t<T, 1> = 0>
+        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, batch<T, A>* matrix_end, requires_arch<avx512f>) noexcept
         {
-            assert((matrix_end - matrix_begin == batch<uint8_t, A>::size) && "correctly sized matrix");
+            assert((matrix_end - matrix_begin == batch<T, A>::size) && "correctly sized matrix");
             (void)matrix_end;
             batch<uint8_t, avx2> tmp_lo0[32];
             for (int i = 0; i < 32; ++i)
@@ -2854,22 +2845,17 @@ namespace xsimd
             for (int i = 0; i < 32; ++i)
                 matrix_begin[i + 32] = detail::merge_avx(tmp_lo1[i], tmp_hi1[i]);
         }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<int8_t, A>* matrix_begin, batch<int8_t, A>* matrix_end, requires_arch<avx512f>) noexcept
-        {
-            return transpose(reinterpret_cast<batch<uint8_t, A>*>(matrix_begin), reinterpret_cast<batch<uint8_t, A>*>(matrix_end), A {});
-        }
 
-        template <class A>
-        XSIMD_INLINE void transpose(batch<float, A>* matrix_begin, batch<float, A>* matrix_end, requires_arch<avx512f>) noexcept
+        template <class A, class T, std::enable_if_t<std::is_arithmetic_v<T> && sizeof(T) == 4, int> = 0>
+        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, batch<T, A>* matrix_end, requires_arch<avx512f>) noexcept
         {
-            assert((matrix_end - matrix_begin == batch<float, A>::size) && "correctly sized matrix");
+            assert((matrix_end - matrix_begin == batch<T, A>::size) && "correctly sized matrix");
             (void)matrix_end;
             __m512 t[16], u[16];
             for (int k = 0; k < 8; ++k)
             {
-                t[2 * k + 0] = _mm512_unpacklo_ps(matrix_begin[2 * k], matrix_begin[2 * k + 1]);
-                t[2 * k + 1] = _mm512_unpackhi_ps(matrix_begin[2 * k], matrix_begin[2 * k + 1]);
+                t[2 * k + 0] = _mm512_unpacklo_ps(bitwise_cast<float>(matrix_begin[2 * k]), bitwise_cast<float>(matrix_begin[2 * k + 1]));
+                t[2 * k + 1] = _mm512_unpackhi_ps(bitwise_cast<float>(matrix_begin[2 * k]), bitwise_cast<float>(matrix_begin[2 * k + 1]));
             }
             for (int k = 0; k < 4; ++k)
             {
@@ -2887,31 +2873,21 @@ namespace xsimd
             }
             for (int k = 0; k < 8; ++k)
             {
-                matrix_begin[k + 0] = _mm512_shuffle_f32x4(t[k], t[k + 8], 0x88);
-                matrix_begin[k + 8] = _mm512_shuffle_f32x4(t[k], t[k + 8], 0xdd);
+                matrix_begin[k + 0] = bitwise_cast<T>(batch<float, A>(_mm512_shuffle_f32x4(t[k], t[k + 8], 0x88)));
+                matrix_begin[k + 8] = bitwise_cast<T>(batch<float, A>(_mm512_shuffle_f32x4(t[k], t[k + 8], 0xdd)));
             }
         }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<uint32_t, A>* matrix_begin, batch<uint32_t, A>* matrix_end, requires_arch<avx512f>) noexcept
-        {
-            return transpose(reinterpret_cast<batch<float, A>*>(matrix_begin), reinterpret_cast<batch<float, A>*>(matrix_end), A {});
-        }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<int32_t, A>* matrix_begin, batch<int32_t, A>* matrix_end, requires_arch<avx512f>) noexcept
-        {
-            return transpose(reinterpret_cast<batch<float, A>*>(matrix_begin), reinterpret_cast<batch<float, A>*>(matrix_end), A {});
-        }
 
-        template <class A>
-        XSIMD_INLINE void transpose(batch<double, A>* matrix_begin, batch<double, A>* matrix_end, requires_arch<avx512f>) noexcept
+        template <class A, class T, std::enable_if_t<std::is_arithmetic_v<T> && sizeof(T) == 8, int> = 0>
+        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, batch<T, A>* matrix_end, requires_arch<avx512f>) noexcept
         {
-            assert((matrix_end - matrix_begin == batch<double, A>::size) && "correctly sized matrix");
+            assert((matrix_end - matrix_begin == batch<T, A>::size) && "correctly sized matrix");
             (void)matrix_end;
             __m512d t[8], u[8];
             for (int k = 0; k < 4; ++k)
             {
-                t[2 * k + 0] = _mm512_unpacklo_pd(matrix_begin[2 * k], matrix_begin[2 * k + 1]);
-                t[2 * k + 1] = _mm512_unpackhi_pd(matrix_begin[2 * k], matrix_begin[2 * k + 1]);
+                t[2 * k + 0] = _mm512_unpacklo_pd(bitwise_cast<double>(matrix_begin[2 * k]), bitwise_cast<double>(matrix_begin[2 * k + 1]));
+                t[2 * k + 1] = _mm512_unpackhi_pd(bitwise_cast<double>(matrix_begin[2 * k]), bitwise_cast<double>(matrix_begin[2 * k + 1]));
             }
             for (int k = 0; k < 2; ++k)
             {
@@ -2922,19 +2898,9 @@ namespace xsimd
             }
             for (int k = 0; k < 4; ++k)
             {
-                matrix_begin[k + 0] = _mm512_shuffle_f64x2(u[k], u[k + 4], 0x88);
-                matrix_begin[k + 4] = _mm512_shuffle_f64x2(u[k], u[k + 4], 0xdd);
+                matrix_begin[k + 0] = bitwise_cast<T>(batch<double, A>(_mm512_shuffle_f64x2(u[k], u[k + 4], 0x88)));
+                matrix_begin[k + 4] = bitwise_cast<T>(batch<double, A>(_mm512_shuffle_f64x2(u[k], u[k + 4], 0xdd)));
             }
-        }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<uint64_t, A>* matrix_begin, batch<uint64_t, A>* matrix_end, requires_arch<avx512f>) noexcept
-        {
-            return transpose(reinterpret_cast<batch<double, A>*>(matrix_begin), reinterpret_cast<batch<double, A>*>(matrix_end), A {});
-        }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<int64_t, A>* matrix_begin, batch<int64_t, A>* matrix_end, requires_arch<avx512f>) noexcept
-        {
-            return transpose(reinterpret_cast<batch<double, A>*>(matrix_begin), reinterpret_cast<batch<double, A>*>(matrix_end), A {});
         }
 
         // trunc
