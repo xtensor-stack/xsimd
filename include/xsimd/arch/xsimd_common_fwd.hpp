@@ -123,6 +123,11 @@ namespace xsimd
             template <class A, class T, bool... Values, class Mode>
             XSIMD_INLINE void store_complex_masked_chunks(std::complex<T>* mem, batch<std::complex<T>, A> const& src, batch_bool_constant<T, A, Values...>, Mode) noexcept;
 
+            template <class T, class A>
+            XSIMD_INLINE void transpose_16bit(batch<T, A>* matrix_begin) noexcept;
+            template <class T, class A>
+            XSIMD_INLINE void transpose_8bit(batch<T, A>* matrix_begin) noexcept;
+
             template <class T>
             XSIMD_INLINE void reassociation_barrier(T& x, const char*) noexcept;
             template <class T, class A>

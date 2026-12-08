@@ -2270,47 +2270,28 @@ namespace xsimd
         }
 
         // transpose
-        template <class A>
-        XSIMD_INLINE void transpose(batch<float, A>* matrix_begin, batch<float, A>* matrix_end, requires_arch<sse2>) noexcept
+        template <class A, class T, std::enable_if_t<std::is_arithmetic_v<T> && sizeof(T) == 4, int> = 0>
+        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, batch<T, A>* matrix_end, requires_arch<sse2>) noexcept
         {
-            assert((matrix_end - matrix_begin == batch<float, A>::size) && "correctly sized matrix");
+            assert((matrix_end - matrix_begin == batch<T, A>::size) && "correctly sized matrix");
             (void)matrix_end;
-            auto r0 = matrix_begin[0], r1 = matrix_begin[1], r2 = matrix_begin[2], r3 = matrix_begin[3];
+            auto r0 = bitwise_cast<float>(matrix_begin[0]), r1 = bitwise_cast<float>(matrix_begin[1]),
+                 r2 = bitwise_cast<float>(matrix_begin[2]), r3 = bitwise_cast<float>(matrix_begin[3]);
             _MM_TRANSPOSE4_PS(r0, r1, r2, r3);
-            matrix_begin[0] = r0;
-            matrix_begin[1] = r1;
-            matrix_begin[2] = r2;
-            matrix_begin[3] = r3;
-        }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<uint32_t, A>* matrix_begin, batch<uint32_t, A>* matrix_end, requires_arch<sse2>) noexcept
-        {
-            transpose(reinterpret_cast<batch<float, A>*>(matrix_begin), reinterpret_cast<batch<float, A>*>(matrix_end), A {});
-        }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<int32_t, A>* matrix_begin, batch<int32_t, A>* matrix_end, requires_arch<sse2>) noexcept
-        {
-            transpose(reinterpret_cast<batch<float, A>*>(matrix_begin), reinterpret_cast<batch<float, A>*>(matrix_end), A {});
+            matrix_begin[0] = bitwise_cast<T>(r0);
+            matrix_begin[1] = bitwise_cast<T>(r1);
+            matrix_begin[2] = bitwise_cast<T>(r2);
+            matrix_begin[3] = bitwise_cast<T>(r3);
         }
 
-        template <class A>
-        XSIMD_INLINE void transpose(batch<double, A>* matrix_begin, batch<double, A>* matrix_end, requires_arch<sse2>) noexcept
+        template <class A, class T, std::enable_if_t<std::is_arithmetic_v<T> && sizeof(T) == 8, int> = 0>
+        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, batch<T, A>* matrix_end, requires_arch<sse2>) noexcept
         {
-            assert((matrix_end - matrix_begin == batch<double, A>::size) && "correctly sized matrix");
+            assert((matrix_end - matrix_begin == batch<T, A>::size) && "correctly sized matrix");
             (void)matrix_end;
-            auto r0 = matrix_begin[0], r1 = matrix_begin[1];
-            matrix_begin[0] = _mm_unpacklo_pd(r0, r1);
-            matrix_begin[1] = _mm_unpackhi_pd(r0, r1);
-        }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<uint64_t, A>* matrix_begin, batch<uint64_t, A>* matrix_end, requires_arch<sse2>) noexcept
-        {
-            transpose(reinterpret_cast<batch<double, A>*>(matrix_begin), reinterpret_cast<batch<double, A>*>(matrix_end), A {});
-        }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<int64_t, A>* matrix_begin, batch<int64_t, A>* matrix_end, requires_arch<sse2>) noexcept
-        {
-            transpose(reinterpret_cast<batch<double, A>*>(matrix_begin), reinterpret_cast<batch<double, A>*>(matrix_end), A {});
+            auto r0 = bitwise_cast<double>(matrix_begin[0]), r1 = bitwise_cast<double>(matrix_begin[1]);
+            matrix_begin[0] = bitwise_cast<T>(batch<double, A>(_mm_unpacklo_pd(r0, r1)));
+            matrix_begin[1] = bitwise_cast<T>(batch<double, A>(_mm_unpackhi_pd(r0, r1)));
         }
 
         // trunc
