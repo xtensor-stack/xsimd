@@ -48,6 +48,10 @@ Bitwise Operators
 +---------------------------------------+----------------------------------------------------+
 | :cpp:func:`rotl`                      | per slot rotate left                               |
 +---------------------------------------+----------------------------------------------------+
+| :cpp:func:`bit_deposit`               | scatter low bits into mask-selected positions      |
++---------------------------------------+----------------------------------------------------+
+| :cpp:func:`bit_extract`               | gather mask-selected positions into the low bits   |
++---------------------------------------+----------------------------------------------------+
 | :cpp:func:`popcount`                  | unsigned integral types only; per slot population  |
 |                                       | count, returned as the same unsigned type          |
 +---------------------------------------+----------------------------------------------------+
