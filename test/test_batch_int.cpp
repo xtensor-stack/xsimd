@@ -405,6 +405,71 @@ struct batch_int_test
         }
     }
 
+    void test_bit_deposit_extract() const
+    {
+        using U = std::make_unsigned_t<value_type>;
+        constexpr size_t bits = sizeof(U) * CHAR_BIT;
+        auto scalar_deposit = [](value_type value, value_type mask)
+        {
+            U result = 0;
+            size_t packed = 0;
+            for (size_t pos = 0; pos < bits; ++pos)
+            {
+                if ((U(mask) >> pos) & U(1))
+                {
+                    result = U(result | (((U(value) >> packed) & U(1)) << pos));
+                    ++packed;
+                }
+            }
+            return value_type(result);
+        };
+
+        auto scalar_extract = [](value_type value, value_type mask)
+        {
+            U result = 0;
+            size_t packed = 0;
+            for (size_t pos = 0; pos < bits; ++pos)
+            {
+                if ((U(mask) >> pos) & U(1))
+                {
+                    result = U(result | (((U(value) >> pos) & U(1)) << packed));
+                    ++packed;
+                }
+            }
+            return value_type(result);
+        };
+
+        auto check = [&](array_type const& values, array_type const& masks)
+        {
+            const auto x = batch_type::load_unaligned(values.data());
+            const auto mask = batch_type::load_unaligned(masks.data());
+            array_type expected;
+
+            std::transform(values.cbegin(), values.cend(), masks.cbegin(), expected.begin(), scalar_deposit);
+            CHECK_BATCH_EQ(xsimd::bit_deposit(x, mask), expected);
+
+            std::transform(values.cbegin(), values.cend(), masks.cbegin(), expected.begin(), scalar_extract);
+            const auto extracted = xsimd::bit_extract(x, mask);
+            CHECK_BATCH_EQ(extracted, expected);
+            CHECK_UNARY(xsimd::all(xsimd::bit_deposit(extracted, mask) == (x & mask)));
+        };
+
+        array_type full_mask;
+        full_mask.fill(value_type(-1));
+        for (size_t input = 0; input < 6; ++input)
+        {
+            INFO("bit_deposit/bit_extract, input pattern " << input);
+            const auto values = bit_patterns(input);
+            check(values, array_type {});
+            check(values, full_mask);
+            for (size_t mask = 0; mask < 6; ++mask)
+            {
+                INFO("mask pattern " << mask);
+                check(values, bit_patterns(mask));
+            }
+        }
+    }
+
     void test_less_than_underflow() const
     {
         batch_type test_negative_compare = batch_type(5) - 6;
@@ -462,6 +527,11 @@ TEST_CASE_TEMPLATE("[batch int tests]", B, BATCH_INT_TYPES)
     SUBCASE("less_than_underflow")
     {
         Test.test_less_than_underflow();
+    }
+
+    SUBCASE("bit_deposit_extract")
+    {
+        Test.test_bit_deposit_extract();
     }
 
     // popcount is defined on unsigned types only, much like std::popcount.
