@@ -74,10 +74,15 @@ namespace
             check_sized_cast<A, int32_t, int16_t>();
             check_sized_cast<A, int32_t, uint16_t>();
             check_sized_cast<A, uint32_t, uint16_t>();
+            check_sized_cast<A, int32_t, int8_t>();
+            check_sized_cast<A, uint32_t, uint8_t>();
             check_sized_cast<A, int64_t, int32_t>();
             check_sized_cast<A, uint64_t, uint32_t>();
+            check_sized_cast<A, int64_t, int16_t>();
+            check_sized_cast<A, uint64_t, uint16_t>();
             check_sized_cast<A, double, float>();
             check_sized_cast<A, double, int32_t>();
+            check_sized_cast<A, int64_t, float>();
             check_sized_cast<A, uint16_t, uint8_t>();
             check_sized_cast<A, int16_t, int8_t>();
             check_sized_cast<A, int32_t, float>();
@@ -124,6 +129,10 @@ namespace
             using emulated_batch = xsimd::batch<int32_t, xsimd::emulated<native_batch::size * 32>>;
             check_cross_arch_cast<native_batch, emulated_batch>();
             check_cross_arch_cast<emulated_batch, native_batch>();
+        }
+        SUBCASE("non-power-of-two emulated batches")
+        {
+            check_cross_arch_casts<xsimd::emulated<384>, xsimd::emulated<192>>();
         }
     }
 #endif

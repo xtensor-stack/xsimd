@@ -16,6 +16,7 @@
 #include "./xsimd_common_details.hpp"
 #include "./xsimd_common_trigo.hpp"
 
+#include <cstring>
 #include <type_traits>
 
 namespace xsimd
@@ -132,12 +133,34 @@ namespace xsimd
         XSIMD_INLINE batch<T_out, A_out> batch_cast(batch<T_in, A_in> const& self, batch<T_out, A_out> const&, requires_arch<common>, requires_arch<common>) noexcept
         {
             static_assert(batch<T_in, A_in>::size == batch<T_out, A_out>::size, "compatible sizes");
-            alignas(A_in::alignment()) T_in buffer_in[batch<T_in, A_in>::size];
-            alignas(A_out::alignment()) T_out buffer_out[batch<T_out, A_out>::size];
-            self.store_aligned(buffer_in);
-            for (size_t i = 0; i < batch<T_in, A_in>::size; ++i)
-                buffer_out[i] = static_cast<T_out>(buffer_in[i]);
-            return batch<T_out, A_out>::load_aligned(buffer_out);
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_convertvector)
+            // Express all lanes as one vector conversion, including when the
+            // source and destination use different register representations.
+            // Non-power-of-two emulated batches retain the scalar fallback.
+            constexpr size_t lanes = batch<T_in, A_in>::size;
+            if constexpr (std::is_arithmetic_v<T_in> && std::is_arithmetic_v<T_out> && (lanes & (lanes - 1)) == 0)
+            {
+                typedef T_in input_vector __attribute__((vector_size(lanes * sizeof(T_in))));
+                typedef T_out output_vector __attribute__((vector_size(lanes * sizeof(T_out))));
+                input_vector input;
+                std::memcpy(&input, &self.data, sizeof(input));
+                output_vector converted = __builtin_convertvector(input, output_vector);
+                typename batch<T_out, A_out>::register_type result;
+                std::memcpy(&result, &converted, sizeof(result));
+                return result;
+            }
+            else
+#endif
+#endif
+            {
+                alignas(A_in::alignment()) T_in buffer_in[batch<T_in, A_in>::size];
+                alignas(A_out::alignment()) T_out buffer_out[batch<T_out, A_out>::size];
+                self.store_aligned(buffer_in);
+                for (size_t i = 0; i < batch<T_in, A_in>::size; ++i)
+                    buffer_out[i] = static_cast<T_out>(buffer_in[i]);
+                return batch<T_out, A_out>::load_aligned(buffer_out);
+            }
         }
 
         // bitofsign
