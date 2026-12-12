@@ -48,6 +48,24 @@ namespace xsimd
         }
         namespace detail
         {
+            // The sign-bit mask -0.0 hidden from the optimizer: under -fno-signed-zeros (part of -ffast-math) -0.0 and
+            // 0.0 compare equal, so the compiler may fold select(c, -0.0, 0.0) to one of them and lose the selection.
+            // Other builds use constants::signmask itself, so their code is unchanged.
+#if XSIMD_REASSOCIATIVE_MATH
+            namespace fast_constants
+            {
+                template <class B>
+                XSIMD_INLINE B signmask() noexcept
+                {
+                    B mask = constants::signmask<B>();
+                    reassociation_barrier(mask, "keep the sign-bit mask -0.0 under -fno-signed-zeros");
+                    return mask;
+                }
+            }
+#else
+            namespace fast_constants = constants;
+#endif
+
             // For z = x + iy, returns Re sqrt(1 - z^2) as the real part and |Im asin(z)| as the imaginary part.
             // With p = sqrt(1 + z) and q = sqrt(1 - z):
             //   Re sqrt(1 - z^2) = Re(q * p),  |Im asin(z)| = asinh(Im(conj(q) p))
@@ -693,7 +711,7 @@ namespace xsimd
             const batch_type n = detail::trigo_reducer<batch_type>::reduce(x, xr);
             auto tmp = select(n >= batch_type(2.), batch_type(1.), batch_type(0.));
             auto swap_bit = fma(batch_type(-2.), tmp, n);
-            auto sign_bit = select((swap_bit ^ tmp) != batch_type(0.), constants::signmask<batch_type>(), batch_type(0.));
+            auto sign_bit = select((swap_bit ^ tmp) != batch_type(0.), detail::fast_constants::signmask<batch_type>(), batch_type(0.));
             const batch_type z = xr * xr;
             const batch_type se = detail::sin_eval(z, xr);
             const batch_type ce = detail::cos_eval(z);
@@ -750,7 +768,7 @@ namespace xsimd
                 const batch_type n = detail::trigo_reducer<batch_type, Tag>::reduce(x, xr);
                 auto tmp = select(n >= batch_type(2.), batch_type(1.), batch_type(0.));
                 auto swap_bit = fma(batch_type(-2.), tmp, n);
-                auto sign_bit = bitofsign(self) ^ select(tmp != batch_type(0.), constants::signmask<batch_type>(), batch_type(0.));
+                auto sign_bit = bitofsign(self) ^ select(tmp != batch_type(0.), detail::fast_constants::signmask<batch_type>(), batch_type(0.));
                 const batch_type z = xr * xr;
                 const batch_type se = detail::sin_eval(z, xr);
                 const batch_type ce = detail::cos_eval(z);
@@ -784,9 +802,9 @@ namespace xsimd
             const batch_type z = xr * xr;
             const batch_type se = detail::sin_eval(z, xr);
             const batch_type ce = detail::cos_eval(z);
-            auto sin_sign_bit = bitofsign(self) ^ select(tmp != batch_type(0.), constants::signmask<batch_type>(), batch_type(0.));
+            auto sin_sign_bit = bitofsign(self) ^ select(tmp != batch_type(0.), detail::fast_constants::signmask<batch_type>(), batch_type(0.));
             const batch_type sin_z1 = select(swap_bit == batch_type(0.), se, ce);
-            auto cos_sign_bit = select((swap_bit ^ tmp) != batch_type(0.), constants::signmask<batch_type>(), batch_type(0.));
+            auto cos_sign_bit = select((swap_bit ^ tmp) != batch_type(0.), detail::fast_constants::signmask<batch_type>(), batch_type(0.));
             const batch_type cos_z1 = select(swap_bit != batch_type(0.), se, ce);
             return std::make_pair(sin_z1 ^ sin_sign_bit, cos_z1 ^ cos_sign_bit);
         }
