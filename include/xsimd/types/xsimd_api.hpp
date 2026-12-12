@@ -267,6 +267,28 @@ namespace xsimd
     }
 
     /**
+     * @ingroup batch_conversion
+     *
+     * Perform a static_cast from \c T_in to \c T_out on every lane of \c x,
+     * using the explicitly specified destination architecture \c A_out.
+     * The input and output batches must have the same number of lanes.
+     * @param x batch of \c T_in
+     * @return \c x cast to batch<T_out, A_out>
+     */
+    template <class T_out, class A_out, class T_in, class A_in,
+              std::enable_if_t<std::is_base_of_v<common, A_out>, int> = 0>
+    XSIMD_INLINE batch<T_out, A_out> batch_cast(batch<T_in, A_in> const& x) noexcept
+    {
+        detail::static_check_supported_config<T_out, A_out>();
+        detail::static_check_supported_config<T_in, A_in>();
+        static_assert(batch<T_out, A_out>::size == batch<T_in, A_in>::size, "compatible sizes");
+        if constexpr (std::is_same_v<A_in, A_out>)
+            return batch_cast<T_out>(x);
+        else
+            return kernel::batch_cast<A_out>(x, batch<T_out, A_out> {}, A_in {}, A_out {});
+    }
+
+    /**
      * @ingroup batch_miscellaneous
      *
      * Computes the bit of sign of \c x

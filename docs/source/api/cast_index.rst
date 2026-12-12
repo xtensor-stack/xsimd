@@ -50,6 +50,36 @@ Conversion:
 | :cpp:func:`widen`                     | per slot conversion to twice as big type           |
 +---------------------------------------+----------------------------------------------------+
 
+``batch_cast`` converts each lane's value using a scalar ``static_cast``.
+``bitwise_cast`` instead preserves the stored bits and interprets them as the
+destination type, without converting their numeric values. It keeps the same
+architecture and register width, so changing the element size changes the number
+of lanes.
+
+The form ``batch_cast<T>(input)`` uses the input batch's architecture. To convert
+between batches with different architectures, specify the destination architecture
+as a second template argument. The batches must have the same number of lanes.
+For example, when the target provides batches with these lane counts:
+
+.. code-block:: c++
+
+    using input_batch = xsimd::make_sized_batch_t<int32_t, 8>;
+    using output_batch = xsimd::make_sized_batch_t<int16_t, 8>;
+    const input_batch input(1, 2, 3, 4, 5, 6, 7, 8);
+    const auto output = xsimd::batch_cast<int16_t, output_batch::arch_type>(input);
+
+Each output lane is the scalar ``static_cast<int16_t>`` of the corresponding input
+lane. Out-of-range floating-point to integer conversions have the same restrictions
+as scalar ``static_cast``.
+
+See :cpp:func:`widen` for conversion to twice-as-large elements in two batches on
+the input architecture. An explicit-architecture
+``batch_cast`` can instead keep all lanes in one batch when a suitable wider
+register is available; it does not split the result into two batches.
+
+See :cpp:func:`compress` for mask-based lane packing, which does not change the
+element type or architecture and does not perform a numeric conversion.
+
 ----
 
 .. doxygengroup:: batch_conversion
