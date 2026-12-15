@@ -12,6 +12,7 @@
 #ifndef XSIMD_SSE3_REGISTER_HPP
 #define XSIMD_SSE3_REGISTER_HPP
 
+#include "./xsimd_bmi2_sse2_register.hpp"
 #include "./xsimd_sse2_register.hpp"
 
 #if XSIMD_WITH_SSE3
@@ -25,7 +26,10 @@ namespace xsimd
      *
      * SSE3 instructions
      */
-    struct sse3 : sse2
+    // BMI2 adds scalar instructions only, so one bmi2<sse2> level under the
+    // 128-bit SSE family is enough: its kernels are only registered when
+    // XSIMD_WITH_BMI2, so without BMI2 this base is transparent.
+    struct sse3 : bmi2<sse2>
     {
         static constexpr bool supported() noexcept { return XSIMD_WITH_SSE3; }
         static constexpr bool available() noexcept { return true; }

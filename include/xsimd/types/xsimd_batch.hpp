@@ -121,6 +121,14 @@ namespace xsimd
         struct has_mask_store<batch<T, avx512vnni<A>>> : has_mask_store<batch<T, A>>
         {
         };
+        template <class T, class A>
+        struct has_mask_load<batch<T, bmi2<A>>> : has_mask_load<batch<T, A>>
+        {
+        };
+        template <class T, class A>
+        struct has_mask_store<batch<T, bmi2<A>>> : has_mask_store<batch<T, A>>
+        {
+        };
 
 #undef XSIMD_DECLARE_MASK_MEMORY
 #undef XSIMD_DECLARE_MASK_MEMORY_ALIAS

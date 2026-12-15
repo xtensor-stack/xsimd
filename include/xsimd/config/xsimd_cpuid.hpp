@@ -33,6 +33,7 @@ namespace xsimd
 #define ARCH_FIELD(name) ARCH_FIELD_EX(name, name)
 
             ARCH_FIELD(sse2)
+            ARCH_FIELD_EX(bmi2<::xsimd::sse2>, bmi2_sse2)
             ARCH_FIELD(sse3)
 
             ARCH_FIELD(ssse3)
@@ -45,9 +46,11 @@ namespace xsimd
             ARCH_FIELD(avx)
             ARCH_FIELD_EX(fma3<::xsimd::avx>, fma3_avx)
             ARCH_FIELD(avx2)
+            ARCH_FIELD_EX(bmi2<::xsimd::avx2>, bmi2_avx2)
             ARCH_FIELD(avxvnni)
             ARCH_FIELD_EX(fma3<::xsimd::avx2>, fma3_avx2)
             ARCH_FIELD(avx512f)
+            ARCH_FIELD_EX(bmi2<::xsimd::avx512f>, bmi2_avx512f)
             ARCH_FIELD(avx512cd)
             ARCH_FIELD(avx512vl)
             ARCH_FIELD(avx512dq)
@@ -137,6 +140,11 @@ namespace xsimd
                 avx512vbmi2 = cpu.avx512vbmi2();
                 avx512vnni_bw = cpu.avx512vnni_bw();
                 avx512vnni_vbmi2 = avx512vbmi2 && avx512vnni_bw;
+
+                const bool fast_bmi2 = cpu.efficient_bmi2();
+                bmi2_sse2 = sse2 && fast_bmi2;
+                bmi2_avx2 = avx2 && fast_bmi2;
+                bmi2_avx512f = avx512f && fast_bmi2;
             }
         };
     } // namespace detail

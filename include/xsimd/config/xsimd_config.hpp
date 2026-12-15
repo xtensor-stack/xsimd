@@ -215,6 +215,17 @@
 /**
  * @ingroup xsimd_config_macro
  *
+ * Set to 1 if BMI2 is available at compile-time, to 0 otherwise.
+ */
+#ifdef __BMI2__
+#define XSIMD_WITH_BMI2 1
+#else
+#define XSIMD_WITH_BMI2 0
+#endif
+
+/**
+ * @ingroup xsimd_config_macro
+ *
  * Set to 1 if FMA3 for SSE is available at compile-time, to 0 otherwise.
  */
 #ifdef __FMA__
