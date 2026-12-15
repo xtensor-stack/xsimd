@@ -17,7 +17,9 @@ jobs:
           - { compiler: 'gcc',   version: '13', arch: 'native',              flags: ['xtl-complex'] }
           - { compiler: 'gcc',   version: '14', arch: 'avx' }
           - { compiler: 'gcc',   version: '14', arch: 'avx2' }
+          - { compiler: 'gcc',   version: '14', arch: 'avx2',                flags: ['bmi2'] }
           - { compiler: 'gcc',   version: '13', arch: 'avx512bw' }
+          - { compiler: 'gcc',   version: '14', arch: 'avx512bw',            flags: ['bmi2'] }
           - { compiler: 'gcc',   version: '12', arch: 'native',              flags: ['32bits'] }
           - { compiler: 'gcc',   version: '13', arch: 'avx512pf' }
           - { compiler: 'gcc',   version: '13', arch: 'avx512vbmi' }
@@ -26,6 +28,7 @@ jobs:
           - { compiler: 'gcc',   version: '16', arch: 'avx2' }
           - { compiler: 'clang', version: '17', arch: 'avx' }
           - { compiler: 'clang', version: '17', arch: 'sse3' }
+          - { compiler: 'clang', version: '18', arch: 'sse2',                flags: ['bmi2'] }
           - { compiler: 'clang', version: '18', arch: 'avx512bw' }
           - { compiler: 'clang', version: '18', arch: 'avx_128' }
           - { compiler: 'clang', version: '18', arch: 'avx2_128' }
@@ -62,6 +65,9 @@ jobs:
         fi
         if [[ '${{ contains(matrix.sys.flags, '32bits') }}' == 'true' ]]; then
           CMAKE_ARGS+=(-D CMAKE_CXX_FLAGS=-m32)
+        fi
+        if [[ '${{ contains(matrix.sys.flags, 'bmi2') }}' == 'true' ]]; then
+          CMAKE_ARGS+=(-D CMAKE_CXX_FLAGS=-mbmi2)
         fi
 
         cmake -B build/ -G Ninja \
