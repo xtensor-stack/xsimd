@@ -166,6 +166,35 @@ private:
     }
 };
 
+TEST_CASE_TEMPLATE("[nextafter direction]", B, BATCH_FLOAT_TYPES)
+{
+    using T = typename B::value_type;
+    const auto check = [](T from, T to)
+    {
+        const auto result = xsimd::nextafter(B(from), B(to));
+        // An approximate comparison cannot distinguish adjacent values.
+        const T expected = std::nextafter(from, to);
+        CHECK(xsimd::all(result == B(expected)));
+#ifndef __FAST_MATH__
+        if (expected == T(0))
+            CHECK_EQ(std::signbit(result.get(0)), std::signbit(expected));
+#endif
+    };
+
+    check(T(-1), T(-2));
+    check(T(-1), T(1));
+#ifndef __FAST_MATH__
+    check(T(0), T(-1));
+    check(-T(0), T(1));
+    check(T(0), -T(0));
+    check(-T(0), T(0));
+    check(-std::numeric_limits<T>::infinity(), T(0));
+    const B nan(std::numeric_limits<T>::quiet_NaN());
+    CHECK(xsimd::all(xsimd::isnan(xsimd::nextafter(B(1), nan))));
+    CHECK(xsimd::all(xsimd::isnan(xsimd::nextafter(nan, B(1)))));
+#endif
+}
+
 TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 {
     basic_math_test<B> Test;
