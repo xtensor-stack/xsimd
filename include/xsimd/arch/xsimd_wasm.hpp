@@ -41,7 +41,7 @@ namespace xsimd
         template <class A, class T>
         XSIMD_INLINE batch<T, A> avg(batch<T, A> const&, batch<T, A> const&, requires_arch<common>) noexcept;
         template <class A, class T>
-        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, batch<T, A>* matrix_end, requires_arch<common>) noexcept;
+        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, [[maybe_unused]] batch<T, A>* matrix_end, requires_arch<common>) noexcept;
 
         // abs
         template <class A, class T, std::enable_if_t<std::is_integral_v<T> && std::is_signed_v<T>>>
@@ -1657,11 +1657,10 @@ namespace xsimd
         }
 
         // transpose
-        template <class A, class T>
-        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, batch<T, A>* matrix_end, requires_arch<wasm>) noexcept
+        template <class A, class T, std::enable_if_t<std::is_arithmetic_v<T>, int> = 0>
+        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, [[maybe_unused]] batch<T, A>* matrix_end, requires_arch<wasm>) noexcept
         {
             assert((matrix_end - matrix_begin == batch<T, A>::size) && "correctly sized matrix");
-            (void)matrix_end;
             if constexpr (sizeof(T) == 4)
             {
                 auto r0 = matrix_begin[0], r1 = matrix_begin[1], r2 = matrix_begin[2], r3 = matrix_begin[3];
