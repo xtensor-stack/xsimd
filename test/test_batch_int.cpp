@@ -448,10 +448,13 @@ struct batch_int_test
 
             std::transform(values.cbegin(), values.cend(), masks.cbegin(), expected.begin(), scalar_deposit);
             CHECK_BATCH_EQ(xsimd::bit_deposit(x, mask), expected);
+            // run the common kernels directly, so arch overrides cannot hide them
+            CHECK_BATCH_EQ((xsimd::kernel::bit_deposit<typename B::arch_type>(x, mask, xsimd::kernel::requires_arch<xsimd::common> {})), expected);
 
             std::transform(values.cbegin(), values.cend(), masks.cbegin(), expected.begin(), scalar_extract);
             const auto extracted = xsimd::bit_extract(x, mask);
             CHECK_BATCH_EQ(extracted, expected);
+            CHECK_BATCH_EQ((xsimd::kernel::bit_extract<typename B::arch_type>(x, mask, xsimd::kernel::requires_arch<xsimd::common> {})), expected);
             CHECK_UNARY(xsimd::all(xsimd::bit_deposit(extracted, mask) == (x & mask)));
         };
 

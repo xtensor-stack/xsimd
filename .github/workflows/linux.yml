@@ -63,11 +63,15 @@ jobs:
         if [[ '${{ contains(matrix.sys.flags, 'xtl-complex') }}' == 'true' ]]; then
           CMAKE_ARGS+=(-D ENABLE_XTL_COMPLEX=ON)
         fi
+        CXX_FLAGS=()
         if [[ '${{ contains(matrix.sys.flags, '32bits') }}' == 'true' ]]; then
-          CMAKE_ARGS+=(-D CMAKE_CXX_FLAGS=-m32)
+          CXX_FLAGS+=(-m32)
         fi
         if [[ '${{ contains(matrix.sys.flags, 'bmi2') }}' == 'true' ]]; then
-          CMAKE_ARGS+=(-D CMAKE_CXX_FLAGS=-mbmi2)
+          CXX_FLAGS+=(-mbmi2)
+        fi
+        if [[ ${#CXX_FLAGS[@]} -gt 0 ]]; then
+          CMAKE_ARGS+=(-D CMAKE_CXX_FLAGS="${CXX_FLAGS[*]}")
         fi
 
         cmake -B build/ -G Ninja \

@@ -20,7 +20,6 @@
 #include <climits>
 #include <cstddef>
 #include <cstdint>
-#include <type_traits>
 #include <utility>
 
 namespace xsimd
@@ -33,23 +32,6 @@ namespace xsimd
 
         namespace detail
         {
-            template <class F, std::size_t... Is>
-            XSIMD_INLINE void static_for(F&& f, std::index_sequence<Is...>) noexcept
-            {
-                (f(std::integral_constant<std::size_t, Is> {}), ...);
-            }
-
-            constexpr std::size_t ilog2(std::size_t n) noexcept
-            {
-                std::size_t r = 0;
-                while (n > 1)
-                {
-                    n >>= 1;
-                    ++r;
-                }
-                return r;
-            }
-
             // Parallel suffix from compress4 in Hacker's Delight, 2nd ed., section 7-4.
             // https://github.com/hcs0/Hackers-Delight/blob/master/compress.c.txt#L89-L93
             // Bit i is the parity of bits 0 through i, independently in each lane.
@@ -57,12 +39,10 @@ namespace xsimd
             XSIMD_INLINE B parallel_suffix(B const& mk) noexcept
             {
                 B mp = mk;
-                constexpr std::size_t steps = ilog2(sizeof(typename B::value_type) * CHAR_BIT);
-                static_for([&](auto I)
-                           {
-                               constexpr std::size_t i = decltype(I)::value;
-                               mp = mp ^ (mp << (1 << i)); },
-                           std::make_index_sequence<steps> {});
+                constexpr std::size_t steps = xsimd::detail::ilog2(sizeof(typename B::value_type) * CHAR_BIT);
+                xsimd::detail::static_for([&](auto I)
+                                          { mp = mp ^ (mp << (1 << I)); },
+                                          std::make_index_sequence<steps> {});
                 return mp;
             }
 
@@ -87,19 +67,18 @@ namespace xsimd
             using U = as_unsigned_integer_t<T>;
             using B = batch<U, A>;
 
-            constexpr std::size_t steps = detail::ilog2(sizeof(U) * CHAR_BIT);
+            constexpr std::size_t steps = xsimd::detail::ilog2(sizeof(U) * CHAR_BIT);
 
             B m = bitwise_cast<U>(input_m);
             B x = bitwise_cast<U>(input_x) & m;
             B mk = (~m) << 1;
-            detail::static_for([&](auto I)
-                               {
-                                   constexpr std::size_t i = decltype(I)::value;
-                                   constexpr int shift = 1 << i;
+            xsimd::detail::static_for([&](auto I)
+                                      {
+                                   constexpr int shift = 1 << I;
                                    const B mv = detail::bit_compaction_mask<shift>(m, mk);
                                    const B t = x & mv;
                                    x = (x ^ t) | (t >> shift); },
-                               std::make_index_sequence<steps> {});
+                                      std::make_index_sequence<steps> {});
             return bitwise_cast<T>(x);
         }
 
@@ -112,26 +91,24 @@ namespace xsimd
             using U = as_unsigned_integer_t<T>;
             using B = batch<U, A>;
 
-            constexpr std::size_t steps = detail::ilog2(sizeof(U) * CHAR_BIT);
+            constexpr std::size_t steps = xsimd::detail::ilog2(sizeof(U) * CHAR_BIT);
 
             const B m0 = bitwise_cast<U>(input_m);
             B m = m0;
             B mk = (~m) << 1;
             std::array<B, steps> move_masks;
-            detail::static_for([&](auto I)
-                               {
-                                   constexpr std::size_t i = decltype(I)::value;
-                                   move_masks[i] = detail::bit_compaction_mask<(1 << i)>(m, mk); },
-                               std::make_index_sequence<steps> {});
+            xsimd::detail::static_for([&](auto I)
+                                      { move_masks[I] = detail::bit_compaction_mask<(1 << I)>(m, mk); },
+                                      std::make_index_sequence<steps> {});
 
             B x = bitwise_cast<U>(input_x);
-            detail::static_for([&](auto I)
-                               {
-                                   constexpr std::size_t i = detail::ilog2(sizeof(U) * CHAR_BIT) - 1 - decltype(I)::value;
+            xsimd::detail::static_for([&](auto I)
+                                      {
+                                   constexpr std::size_t i = xsimd::detail::ilog2(sizeof(U) * CHAR_BIT) - 1 - I;
                                    const B mv = move_masks[i];
                                    const B t = x << (1 << i);
                                    x = (x & ~mv) | (t & mv); },
-                               std::make_index_sequence<steps> {});
+                                      std::make_index_sequence<steps> {});
             return bitwise_cast<T>(x & m0);
         }
 
