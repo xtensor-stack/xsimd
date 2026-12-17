@@ -191,6 +191,36 @@ struct trigonometric_test
                 }
             }
         }
+#if !defined(__FAST_MATH__) && !defined(XSIMD_NO_INFINITIES)
+        // atan2 with both arguments infinite: +-pi/4, +-3*pi/4 as in std, not NaN
+        {
+            const value_type infs[] = { std::numeric_limits<value_type>::infinity(), -std::numeric_limits<value_type>::infinity() };
+            for (const value_type y : infs)
+            {
+                for (const value_type x : infs)
+                {
+                    const batch_type ref(std::atan2(y, x));
+                    const batch_type out = atan2(batch_type(y), batch_type(x));
+                    CHECK_BATCH_EQ(ref, out);
+                }
+            }
+        }
+#endif
+#if !defined(__FAST_MATH__) && !defined(XSIMD_NO_NANS)
+        // atan2 must propagate NaN even when the first argument is +-0
+        {
+            const value_type zeros[] = { value_type(0.), value_type(-0.) };
+            const value_type nans[] = { std::numeric_limits<value_type>::quiet_NaN(), -std::numeric_limits<value_type>::quiet_NaN() };
+            for (const value_type z : zeros)
+            {
+                for (const value_type q : nans)
+                {
+                    CHECK_UNARY(all(isnan(atan2(batch_type(z), batch_type(q)))));
+                    CHECK_UNARY(all(isnan(atan2(batch_type(q), batch_type(z)))));
+                }
+            }
+        }
+#endif
     }
 };
 
