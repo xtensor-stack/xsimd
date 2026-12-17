@@ -20,6 +20,10 @@
 #include <complex>
 #include <type_traits>
 
+#if __has_include(<arm_neon_sve_bridge.h>)
+#include <arm_neon_sve_bridge.h>
+#endif
+
 // Define a inline namespace with the explicit SVE vector size to avoid ODR violation
 // When dynamically dispatching between different SVE sizes.
 // While most code is safe from ODR violation as the size is already encoded in the
@@ -73,6 +77,59 @@ namespace xsimd
                 using sizeless_t = xsimd::types::detail::sizeless_sve_vector_type<T>;
             } // namespace XSIMD_SVE_NAMESPACE
         } // namespace detail_sve
+
+#if __has_include(<arm_neon_sve_bridge.h>)
+        // batch_cast
+        template <class A_out, class T_out, class T_in, class A_in,
+                  class = std::enable_if_t<std::is_integral_v<T_in> && std::is_integral_v<T_out> && sizeof(T_in) == 2 * sizeof(T_out)>>
+        XSIMD_INLINE batch<T_out, A_out> batch_cast(batch<T_in, A_in> const& self, batch<T_out, A_out> const&, requires_arch<sve>, requires_arch<neon>) noexcept
+        {
+            const auto input = static_cast<detail_sve::sizeless_t<T_in>>(self);
+            if constexpr (sizeof(T_out) == 1)
+            {
+                const auto lanes = svreinterpret_u8(input);
+                return bit_cast<typename batch<T_out, A_out>::register_type>(svget_neonq(svuzp1(lanes, lanes)));
+            }
+            else if constexpr (sizeof(T_out) == 2)
+            {
+                const auto lanes = svreinterpret_u16(input);
+                return bit_cast<typename batch<T_out, A_out>::register_type>(svget_neonq(svuzp1(lanes, lanes)));
+            }
+            else
+            {
+                const auto lanes = svreinterpret_u32(input);
+                return bit_cast<typename batch<T_out, A_out>::register_type>(svget_neonq(svuzp1(lanes, lanes)));
+            }
+        }
+
+        template <class A_out, class T_out, class T_in, class A_in,
+                  class = std::enable_if_t<std::is_integral_v<T_in> && std::is_integral_v<T_out> && sizeof(T_out) == 2 * sizeof(T_in)>>
+        XSIMD_INLINE batch<T_out, A_out> batch_cast(batch<T_in, A_in> const& self, batch<T_out, A_out> const&, requires_arch<neon>, requires_arch<sve>) noexcept
+        {
+            using widened_type = std::conditional_t<std::is_signed_v<T_in>, sized_int_t<sizeof(T_out)>, sized_uint_t<sizeof(T_out)>>;
+            // Only the low NEON half is consumed by unpack-low.
+            types::detail::sve_vector_type<widened_type> result;
+            if constexpr (std::is_signed_v<T_in>)
+            {
+                if constexpr (sizeof(T_in) == 1)
+                    result = svunpklo_s16(svset_neonq(svundef_s8(), bit_cast<int8x16_t>(self.data)));
+                else if constexpr (sizeof(T_in) == 2)
+                    result = svunpklo_s32(svset_neonq(svundef_s16(), bit_cast<int16x8_t>(self.data)));
+                else
+                    result = svunpklo_s64(svset_neonq(svundef_s32(), bit_cast<int32x4_t>(self.data)));
+            }
+            else
+            {
+                if constexpr (sizeof(T_in) == 1)
+                    result = svunpklo_u16(svset_neonq(svundef_u8(), bit_cast<uint8x16_t>(self.data)));
+                else if constexpr (sizeof(T_in) == 2)
+                    result = svunpklo_u32(svset_neonq(svundef_u16(), bit_cast<uint16x8_t>(self.data)));
+                else
+                    result = svunpklo_u64(svset_neonq(svundef_u32(), bit_cast<uint32x4_t>(self.data)));
+            }
+            return bit_cast<typename batch<T_out, A_out>::register_type>(result);
+        }
+#endif
 
         /*********
          * Load *
