@@ -76,7 +76,7 @@
 #include "./xsimd_fma3_avx2_128.hpp"
 #endif
 
-#if XSIMD_WITH_BMI2
+#if XSIMD_WITH_BMI2 && XSIMD_WITH_AVX512F
 #include "./xsimd_bmi2.hpp"
 #endif
 

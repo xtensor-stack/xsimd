@@ -13,7 +13,6 @@
 #define XSIMD_FMA3_AVX2_REGISTER_HPP
 
 #include "./xsimd_avx2_register.hpp"
-#include "./xsimd_bmi2_avx2_register.hpp"
 
 namespace xsimd
 {
@@ -25,11 +24,8 @@ namespace xsimd
      *
      * AVX2 + FMA instructions
      */
-    // BMI2 adds scalar instructions only, so one bmi2<avx2> level under the
-    // 256-bit AVX2 family is enough: its kernels are only registered when
-    // XSIMD_WITH_BMI2, so without BMI2 this base is transparent.
     template <>
-    struct fma3<avx2> : bmi2<avx2>
+    struct fma3<avx2> : avx2
     {
         static constexpr bool supported() noexcept { return XSIMD_WITH_FMA3_AVX2; }
         static constexpr bool available() noexcept { return true; }

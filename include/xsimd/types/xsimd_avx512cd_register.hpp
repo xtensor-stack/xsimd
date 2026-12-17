@@ -23,9 +23,7 @@ namespace xsimd
      *
      * AVX512CD instructions
      */
-    // BMI2 adds scalar instructions only, so one bmi2<avx512f> level under the
-    // AVX-512 family is enough: its kernels are only registered when
-    // XSIMD_WITH_BMI2, so without BMI2 this base is transparent.
+    // bmi2<avx512f> adds the PDEP/PEXT kernels; without BMI2 it adds nothing.
     struct avx512cd : bmi2<avx512f>
     {
         static constexpr bool supported() noexcept { return XSIMD_WITH_AVX512CD; }

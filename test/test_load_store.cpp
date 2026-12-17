@@ -47,8 +47,6 @@ namespace test_has_mask_trait
     static_assert(caps<xsimd::avx_128>(false, false, true, true), "avx_128: 4/8 via vmaskmov");
     static_assert(caps<xsimd::avx2>(false, false, true, true), "avx2: 4/8 native");
     static_assert(caps<xsimd::fma3<xsimd::avx2>>(false, false, true, true), "fma3<avx2> follows avx2");
-    static_assert(caps<xsimd::bmi2<xsimd::sse2>>(false, false, false, false), "bmi2<sse2> follows sse2");
-    static_assert(caps<xsimd::bmi2<xsimd::avx2>>(false, false, true, true), "bmi2<avx2> follows avx2");
     static_assert(caps<xsimd::bmi2<xsimd::avx512f>>(false, false, true, true), "bmi2<avx512f> follows avx512f");
     static_assert(caps<xsimd::avx512f>(false, false, true, true), "avx512f: 4/8");
     static_assert(caps<xsimd::avx512bw>(true, true, true, true), "avx512bw: all sizes");

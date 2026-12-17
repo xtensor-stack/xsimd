@@ -20,13 +20,6 @@ namespace xsimd
 {
     namespace detail
     {
-        // Cleared by CPU detection where PDEP/PEXT are slow, so that the PDEP/PEXT
-        // kernels fall back even when runtime dispatch selects a bmi2 level or an
-        // architecture built on one. Written once, in the thread-safe
-        // initialization of available_architectures(), which dispatch runs before
-        // any kernel. Not atomic so that compilers can hoist the check out of loops.
-        inline bool fast_bmi2 = true;
-
         struct supported_arch
         {
 
@@ -40,7 +33,6 @@ namespace xsimd
 #define ARCH_FIELD(name) ARCH_FIELD_EX(name, name)
 
             ARCH_FIELD(sse2)
-            ARCH_FIELD_EX(bmi2<::xsimd::sse2>, bmi2_sse2)
             ARCH_FIELD(sse3)
 
             ARCH_FIELD(ssse3)
@@ -53,7 +45,6 @@ namespace xsimd
             ARCH_FIELD(avx)
             ARCH_FIELD_EX(fma3<::xsimd::avx>, fma3_avx)
             ARCH_FIELD(avx2)
-            ARCH_FIELD_EX(bmi2<::xsimd::avx2>, bmi2_avx2)
             ARCH_FIELD(avxvnni)
             ARCH_FIELD_EX(fma3<::xsimd::avx2>, fma3_avx2)
             ARCH_FIELD(avx512f)
@@ -148,10 +139,7 @@ namespace xsimd
                 avx512vnni_bw = cpu.avx512vnni_bw();
                 avx512vnni_vbmi2 = avx512vbmi2 && avx512vnni_bw;
 
-                bmi2_sse2 = sse2 && cpu.bmi2();
-                bmi2_avx2 = avx2 && cpu.bmi2();
-                bmi2_avx512f = avx512f && cpu.bmi2();
-                fast_bmi2 = cpu.efficient_bmi2();
+                bmi2_avx512f = avx512f && cpu.efficient_bmi2();
             }
         };
     } // namespace detail

@@ -661,6 +661,13 @@
 #undef XSIMD_WITH_FMA3_AVX2
 #define XSIMD_WITH_FMA3_AVX2 1
 
+// MSVC never defines __BMI2__, but every AVX2 CPU has BMI2.
+// clang-cl defines it itself and rejects PDEP/PEXT without it.
+#if !defined(__clang__)
+#undef XSIMD_WITH_BMI2
+#define XSIMD_WITH_BMI2 1
+#endif
+
 #endif
 
 #if XSIMD_WITH_AVX
