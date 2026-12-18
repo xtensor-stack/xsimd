@@ -76,6 +76,10 @@
 #include "./xsimd_fma3_avx2_128.hpp"
 #endif
 
+#if XSIMD_WITH_BMI2 && XSIMD_WITH_AVX512F
+#include "./xsimd_bmi2.hpp"
+#endif
+
 #if XSIMD_WITH_AVX512VL
 // The 128/256-bit AVX512VL sub-arches derive from the AVX2 lineage (not AVX512F)
 // and carry the k-register masked load/store overloads. avx512f.hpp's masked

@@ -283,6 +283,42 @@ namespace xsimd
     /**
      * @ingroup batch_bitwise
      *
+     * Scatters the low bits of each integer element of \c x into the positions
+     * selected by the corresponding mask element, from least to most significant.
+     * The remaining result bits are zero.
+     * @param x batch holding the bits to deposit.
+     * @param m batch selecting the destination positions in each lane.
+     * @return the deposited batch.
+     */
+    template <class T, class A>
+    XSIMD_INLINE batch<T, A> bit_deposit(batch<T, A> const& x, batch<T, A> const& m) noexcept
+    {
+        static_assert(std::is_integral_v<T> && !std::is_same_v<T, bool>, "bit_deposit requires an integral batch");
+        detail::static_check_supported_config<T, A>();
+        return kernel::bit_deposit<A>(x, m, A {});
+    }
+
+    /**
+     * @ingroup batch_bitwise
+     *
+     * Gathers the bits of each integer element of \c x selected by the corresponding
+     * mask element into the low bits of the result, in order of increasing bit position.
+     * The remaining result bits are zero.
+     * @param x batch holding the bits to extract.
+     * @param m batch selecting the source positions in each lane.
+     * @return the extracted batch.
+     */
+    template <class T, class A>
+    XSIMD_INLINE batch<T, A> bit_extract(batch<T, A> const& x, batch<T, A> const& m) noexcept
+    {
+        static_assert(std::is_integral_v<T> && !std::is_same_v<T, bool>, "bit_extract requires an integral batch");
+        detail::static_check_supported_config<T, A>();
+        return kernel::bit_extract<A>(x, m, A {});
+    }
+
+    /**
+     * @ingroup batch_bitwise
+     *
      * Computes the bitwise and of the batches \c x and \c y.
      * @param x batch involved in the operation.
      * @param y batch involved in the operation.

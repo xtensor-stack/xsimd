@@ -13,6 +13,7 @@
 #define XSIMD_AVX512CD_REGISTER_HPP
 
 #include "./xsimd_avx512f_register.hpp"
+#include "./xsimd_bmi2_avx512f_register.hpp"
 
 namespace xsimd
 {
@@ -22,7 +23,8 @@ namespace xsimd
      *
      * AVX512CD instructions
      */
-    struct avx512cd : avx512f
+    // bmi2<avx512f> adds the PDEP/PEXT kernels; without BMI2 it adds nothing.
+    struct avx512cd : bmi2<avx512f>
     {
         static constexpr bool supported() noexcept { return XSIMD_WITH_AVX512CD; }
         static constexpr bool available() noexcept { return true; }

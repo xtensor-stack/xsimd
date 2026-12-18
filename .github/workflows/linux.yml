@@ -18,7 +18,9 @@ jobs:
           - { compiler: 'gcc',   version: '14', arch: 'avx' }
           - { compiler: 'gcc',   version: '14', arch: 'avx2' }
           - { compiler: 'gcc',   version: '13', arch: 'avx512bw' }
+          - { compiler: 'gcc',   version: '14', arch: 'avx512bw',            flags: ['bmi2'] }
           - { compiler: 'gcc',   version: '12', arch: 'native',              flags: ['32bits'] }
+          - { compiler: 'gcc',   version: '12', arch: 'avx512bw',            flags: ['32bits', 'bmi2'] }
           - { compiler: 'gcc',   version: '13', arch: 'avx512pf' }
           - { compiler: 'gcc',   version: '13', arch: 'avx512vbmi' }
           - { compiler: 'gcc',   version: '14', arch: 'avx512vbmi2' }
@@ -26,6 +28,7 @@ jobs:
           - { compiler: 'gcc',   version: '16', arch: 'avx2' }
           - { compiler: 'clang', version: '17', arch: 'avx' }
           - { compiler: 'clang', version: '17', arch: 'sse3' }
+          - { compiler: 'clang', version: '18', arch: 'avx512bw',            flags: ['bmi2'] }
           - { compiler: 'clang', version: '18', arch: 'avx512bw' }
           - { compiler: 'clang', version: '18', arch: 'avx_128' }
           - { compiler: 'clang', version: '18', arch: 'avx2_128' }
@@ -60,8 +63,17 @@ jobs:
         if [[ '${{ contains(matrix.sys.flags, 'xtl-complex') }}' == 'true' ]]; then
           CMAKE_ARGS+=(-D ENABLE_XTL_COMPLEX=ON)
         fi
+        CXX_FLAGS=()
         if [[ '${{ contains(matrix.sys.flags, '32bits') }}' == 'true' ]]; then
-          CMAKE_ARGS+=(-D CMAKE_CXX_FLAGS=-m32)
+          CXX_FLAGS+=(-m32)
+          # The tests build for i386, which has no atomic add, so doctest needs libatomic
+          CMAKE_ARGS+=(-D CMAKE_CXX_STANDARD_LIBRARIES=-latomic)
+        fi
+        if [[ '${{ contains(matrix.sys.flags, 'bmi2') }}' == 'true' ]]; then
+          CXX_FLAGS+=(-mbmi2)
+        fi
+        if [[ ${#CXX_FLAGS[@]} -gt 0 ]]; then
+          CMAKE_ARGS+=(-D CMAKE_CXX_FLAGS="${CXX_FLAGS[*]}")
         fi
 
         cmake -B build/ -G Ninja \
@@ -88,7 +100,16 @@ jobs:
         if echo '${{ matrix.sys.arch }}' | grep -q 'avx512' ; then
           # Running with emulation, must have AVX512, lower tier are checked by implications in tests
           export XSIMD_TEST_CPU_ASSUME_AVX512F="1"
-          ../../sde-external-9.48.0-2024-11-25-lin/sde64 -tgl -- ./test_xsimd
+          # sde64 only runs 64-bit programs
+          SDE=sde64
+          if [[ '${{ contains(matrix.sys.flags, '32bits') }}' == 'true' ]]; then
+            # On AMD CPUs, 32-bit programs enter the kernel through a vDSO that uses
+            # SYSCALL, which SDE's 32-bit mode cannot handle. Without the vDSO,
+            # glibc uses int 0x80 instead.
+            sudo sysctl -w abi.vsyscall32=0
+            SDE=sde
+          fi
+          ../../sde-external-9.48.0-2024-11-25-lin/$SDE -tgl -- ./test_xsimd
         else
           export XSIMD_TEST_CPU_ASSUME_SSE4_2=$(grep -q 'sse4_2' /proc/cpuinfo && echo "1" || echo "0")
           export XSIMD_TEST_CPU_ASSUME_AVX=$(grep -q 'avx' /proc/cpuinfo && echo "1" || echo "0")

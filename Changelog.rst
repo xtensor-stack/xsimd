@@ -9,6 +9,17 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+    * [API] Add bit_deposit and bit_extract for integer batches
+
+    * [BMI2] Add the bmi2<avx512f> architecture, which uses PDEP/PEXT for bit_deposit and bit_extract. The AVX-512 architectures build on it, so they use PDEP/PEXT when BMI2 is enabled at compile time.
+
+    * [BMI2] MSVC never defines __BMI2__, so /arch:AVX2 and above now set XSIMD_WITH_BMI2, as they already set FMA3. Only AVX-512 builds use it, for PDEP/PEXT.
+
+    * [BMI2] When BMI2 and AVX-512F are enabled at compile time, supported_architectures includes bmi2<avx512f>, so xsimd::dispatch with the default architecture list also instantiates the functor for it. Code that declares an extern template for each architecture must add it, as for fma3 and avxvnni.
+
 14.3.0
 ------
 
