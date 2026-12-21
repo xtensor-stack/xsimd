@@ -18,6 +18,7 @@
 #include "./xsimd_constants.hpp"
 
 #include <complex>
+#include <limits>
 #include <type_traits>
 
 // This set of macros allows the synthesis of identifiers using a template and
@@ -1224,9 +1225,11 @@ namespace xsimd
         template <class A, class T, detail::enable_floating_point_t<T> = 0>
         XSIMD_INLINE batch<T, A> rsqrt(batch<T, A> const& arg, requires_arch<rvv>) noexcept
         {
-            auto approx = detail_rvv::rvvfrsqrt7(arg);
-            approx = approx * (1.5 - (0.5 * arg * approx * approx));
-            return approx;
+            batch<T, A> estimate = detail_rvv::rvvfrsqrt7(arg);
+            batch<T, A> approx = estimate * (1.5 - (0.5 * arg * estimate * estimate));
+            auto special = (arg == batch<T, A>(T(0))) |
+                           (arg == batch<T, A>(std::numeric_limits<T>::infinity()));
+            return select(special, estimate, approx, rvv {});
         }
 
         // sqrt
