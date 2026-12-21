@@ -143,6 +143,34 @@ struct error_gamma_test
         }
 #endif
     }
+
+    void test_gamma_large_arguments()
+    {
+#ifndef __FAST_MATH__
+        constexpr value_type inf = std::numeric_limits<value_type>::infinity();
+        // tgamma overflows long before these arguments; they used to run a
+        // reduction loop of about x steps, which never ends once x - 1 == x.
+        for (value_type x : { value_type(200), value_type(1e10), std::numeric_limits<value_type>::max() })
+        {
+            INFO("tgamma(", x, ")");
+            CHECK_EQ(tgamma(batch_type(x)).get(0), inf);
+        }
+        // lgamma has a pole at every non-positive integer, also below -34, and
+        // such lanes must not slow down or change the result of other lanes.
+        for (value_type x : { value_type(-35), value_type(-100), value_type(-1e10), std::numeric_limits<value_type>::lowest() })
+        {
+            std::array<value_type, size> in, expected;
+            for (size_t i = 0; i < size; ++i)
+            {
+                in[i] = i % 2 ? value_type(1) : x;
+                expected[i] = i % 2 ? value_type(0) : inf;
+            }
+            INFO("lgamma(", x, ")");
+            CHECK_EQ(lgamma(batch_type(x)).get(0), inf);
+            CHECK_BATCH_EQ(lgamma(batch_type::load_unaligned(in.data())), expected);
+        }
+#endif
+    }
 };
 
 TEST_CASE_TEMPLATE("[error gamma]", B, BATCH_FLOAT_TYPES)
@@ -157,6 +185,11 @@ TEST_CASE_TEMPLATE("[error gamma]", B, BATCH_FLOAT_TYPES)
     SUBCASE("gamma")
     {
         Test.test_gamma_functions();
+    }
+
+    SUBCASE("gamma large arguments")
+    {
+        Test.test_gamma_large_arguments();
     }
 }
 #endif
