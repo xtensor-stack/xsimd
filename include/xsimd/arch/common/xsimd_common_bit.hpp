@@ -41,6 +41,17 @@ namespace xsimd
             return static_cast<T>(0x0101010101010101ULL * byte);
         }
 
+        XSIMD_INLINE constexpr std::size_t ilog2(std::size_t n) noexcept
+        {
+            std::size_t r = 0;
+            while (n > 1)
+            {
+                n >>= 1;
+                ++r;
+            }
+            return r;
+        }
+
         // Portable word-parallel popcount. Bits fold to per-byte counts, then
         // a single multiply sums the byte counts into the top byte. W is at
         // least unsigned int, otherwise the final multiply loses the sum for

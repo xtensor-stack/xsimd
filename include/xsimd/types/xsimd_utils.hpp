@@ -23,6 +23,7 @@
 #include <xtl/xcomplex.hpp>
 #endif
 
+#include "../config/xsimd_macros.hpp"
 #include "./xsimd_batch_fwd.hpp"
 
 namespace xsimd
@@ -33,6 +34,15 @@ namespace xsimd
 
     template <size_t I>
     using index = std::integral_constant<size_t, I>;
+
+    namespace detail
+    {
+        template <class F, size_t... Is>
+        XSIMD_INLINE void static_for(F&& f, std::index_sequence<Is...>) noexcept
+        {
+            (f(index<Is> {}), ...);
+        }
+    }
 
     /**************
      * as_integer *

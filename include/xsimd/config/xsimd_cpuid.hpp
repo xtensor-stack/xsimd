@@ -48,6 +48,7 @@ namespace xsimd
             ARCH_FIELD(avxvnni)
             ARCH_FIELD_EX(fma3<::xsimd::avx2>, fma3_avx2)
             ARCH_FIELD(avx512f)
+            ARCH_FIELD_EX(bmi2<::xsimd::avx512f>, bmi2_avx512f)
             ARCH_FIELD(avx512cd)
             ARCH_FIELD(avx512vl)
             ARCH_FIELD(avx512dq)
@@ -137,6 +138,8 @@ namespace xsimd
                 avx512vbmi2 = cpu.avx512vbmi2();
                 avx512vnni_bw = cpu.avx512vnni_bw();
                 avx512vnni_vbmi2 = avx512vbmi2 && avx512vnni_bw;
+
+                bmi2_avx512f = avx512f && cpu.efficient_bmi2();
             }
         };
     } // namespace detail

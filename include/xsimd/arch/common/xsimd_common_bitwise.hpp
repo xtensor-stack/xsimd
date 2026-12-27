@@ -16,9 +16,11 @@
 #include "./xsimd_common_bit.hpp"
 #include "./xsimd_common_details.hpp"
 
+#include <array>
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 namespace xsimd
 {
@@ -27,6 +29,88 @@ namespace xsimd
     {
 
         using namespace types;
+
+        namespace detail
+        {
+            // Parallel suffix from compress4 in Hacker's Delight, 2nd ed., section 7-4.
+            // https://github.com/hcs0/Hackers-Delight/blob/master/compress.c.txt#L89-L93
+            // Bit i is the parity of bits 0 through i, independently in each lane.
+            template <class B>
+            XSIMD_INLINE B parallel_suffix(B const& mk) noexcept
+            {
+                B mp = mk;
+                constexpr std::size_t steps = xsimd::detail::ilog2(sizeof(typename B::value_type) * CHAR_BIT);
+                xsimd::detail::static_for([&](auto I)
+                                          { mp = mp ^ (mp << (1 << I)); },
+                                          std::make_index_sequence<steps> {});
+                return mp;
+            }
+
+            // Find the selected positions that move right in this round, then update m and mk.
+            template <int Shift, class B>
+            XSIMD_INLINE B bit_compaction_mask(B& m, B& mk) noexcept
+            {
+                const B mp = parallel_suffix(mk);
+                const B mv = mp & m;
+                m = (m ^ mv) | (mv >> Shift);
+                mk = mk & ~mp;
+                return mv;
+            }
+        }
+
+        // Hacker's Delight, 2nd ed., Figure 7-10. The scalar compress example uses
+        // the same working mask m, gap markers mk, move mask mv and selected bits t.
+        // https://github.com/hcs0/Hackers-Delight/blob/master/compress.c.txt#L80
+        template <class A, class T, class>
+        XSIMD_INLINE batch<T, A> bit_extract(batch<T, A> const& input_x, batch<T, A> const& input_m, requires_arch<common>) noexcept
+        {
+            using U = as_unsigned_integer_t<T>;
+            using B = batch<U, A>;
+
+            constexpr std::size_t steps = xsimd::detail::ilog2(sizeof(U) * CHAR_BIT);
+
+            B m = bitwise_cast<U>(input_m);
+            B x = bitwise_cast<U>(input_x) & m;
+            B mk = (~m) << 1;
+            xsimd::detail::static_for([&](auto I)
+                                      {
+                                   constexpr int shift = 1 << I;
+                                   const B mv = detail::bit_compaction_mask<shift>(m, mk);
+                                   const B t = x & mv;
+                                   x = (x ^ t) | (t >> shift); },
+                                      std::make_index_sequence<steps> {});
+            return bitwise_cast<T>(x);
+        }
+
+        // Hacker's Delight, 2nd ed., Figure 7-12. The scalar expand example saves
+        // the move masks in an array and applies them in reverse order.
+        // https://github.com/hcs0/Hackers-Delight/blob/master/expand.c.txt#L55
+        template <class A, class T, class>
+        XSIMD_INLINE batch<T, A> bit_deposit(batch<T, A> const& input_x, batch<T, A> const& input_m, requires_arch<common>) noexcept
+        {
+            using U = as_unsigned_integer_t<T>;
+            using B = batch<U, A>;
+
+            constexpr std::size_t steps = xsimd::detail::ilog2(sizeof(U) * CHAR_BIT);
+
+            const B m0 = bitwise_cast<U>(input_m);
+            B m = m0;
+            B mk = (~m) << 1;
+            std::array<B, steps> move_masks;
+            xsimd::detail::static_for([&](auto I)
+                                      { move_masks[I] = detail::bit_compaction_mask<(1 << I)>(m, mk); },
+                                      std::make_index_sequence<steps> {});
+
+            B x = bitwise_cast<U>(input_x);
+            xsimd::detail::static_for([&](auto I)
+                                      {
+                                   constexpr std::size_t i = xsimd::detail::ilog2(sizeof(U) * CHAR_BIT) - 1 - I;
+                                   const B mv = move_masks[i];
+                                   const B t = x << (1 << i);
+                                   x = (x & ~mv) | (t & mv); },
+                                      std::make_index_sequence<steps> {});
+            return bitwise_cast<T>(x & m0);
+        }
 
         // popcount
         // SWAR fold on 64-bit lanes, the efficient implementation from
