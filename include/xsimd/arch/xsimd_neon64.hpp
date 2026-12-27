@@ -420,6 +420,12 @@ namespace xsimd
         }
 #endif
         template <class A>
+        XSIMD_INLINE batch<float, A> div(batch<float, A> const& lhs, batch<float, A> const& rhs, requires_arch<neon64>) noexcept
+        {
+            return vdivq_f32(lhs, rhs);
+        }
+
+        template <class A>
         XSIMD_INLINE batch<double, A> div(batch<double, A> const& lhs, batch<double, A> const& rhs, requires_arch<neon64>) noexcept
         {
             return vdivq_f64(lhs, rhs);
@@ -843,6 +849,12 @@ namespace xsimd
         /********
          * sqrt *
          ********/
+
+        template <class A>
+        XSIMD_INLINE batch<float, A> sqrt(batch<float, A> const& rhs, requires_arch<neon64>) noexcept
+        {
+            return vsqrtq_f32(rhs);
+        }
 
         template <class A>
         XSIMD_INLINE batch<double, A> sqrt(batch<double, A> const& rhs, requires_arch<neon64>) noexcept

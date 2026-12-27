@@ -85,6 +85,42 @@ struct batch_float_test
         }
     }
 
+    void test_exact_div_sqrt() const
+    {
+#if (XSIMD_WITH_NEON64 || !XSIMD_WITH_NEON) && !defined(__FAST_MATH__)
+        // Division and sqrt are correctly rounded, like the scalar operations, on
+        // every architecture except ARMv7 NEON, which has no instructions for them.
+        size_t div_diff = 0, sqrt_diff = 0;
+        for (size_t k = 0; k < 256; ++k)
+        {
+            array_type num, den, res;
+            for (size_t i = 0; i < size; ++i)
+            {
+                num[i] = value_type(k * size + i + 1) / value_type(7);
+                den[i] = value_type(3) + value_type(i) / value_type(5);
+            }
+            (batch_type::load_unaligned(num.data()) / batch_type::load_unaligned(den.data())).store_unaligned(res.data());
+            for (size_t i = 0; i < size; ++i)
+                div_diff += res[i] != num[i] / den[i];
+            sqrt(batch_type::load_unaligned(num.data())).store_unaligned(res.data());
+            for (size_t i = 0; i < size; ++i)
+                sqrt_diff += res[i] != std::sqrt(num[i]);
+        }
+        INFO("division");
+        CHECK_EQ(div_diff, 0);
+        INFO("sqrt");
+        CHECK_EQ(sqrt_diff, 0);
+
+        constexpr value_type inf = std::numeric_limits<value_type>::infinity();
+        INFO("1 / denorm_min");
+        CHECK_EQ((batch_type(1) / batch_type(std::numeric_limits<value_type>::denorm_min())).get(0), inf);
+        INFO("sqrt(inf)");
+        CHECK_EQ(sqrt(batch_type(inf)).get(0), inf);
+        INFO("sqrt(-0)");
+        CHECK(std::signbit(sqrt(batch_type(-value_type(0))).get(0)));
+#endif
+    }
+
     void test_haddp() const
     {
         batch_type haddp_input[size];
@@ -135,6 +171,8 @@ TEST_CASE_TEMPLATE("[xsimd batch float]", B, BATCH_FLOAT_TYPES)
     SUBCASE("sqrt") { Test.test_sqrt(); }
 
     SUBCASE("rsqrt") { Test.test_rsqrt(); }
+
+    SUBCASE("exact div and sqrt") { Test.test_exact_div_sqrt(); }
 
     SUBCASE("haddp") { Test.test_haddp(); }
 }
