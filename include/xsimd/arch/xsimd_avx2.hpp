@@ -198,6 +198,29 @@ namespace xsimd
             return _mm256_castsi256_pd(_mm256_stream_load_si256((__m256i const*)mem));
         }
 
+        // batch_cast
+        template <class A_out, class T_out, class T_in, class A_in,
+                  class = std::enable_if_t<std::is_integral_v<T_in> && std::is_integral_v<T_out> && sizeof(T_in) == 2 * sizeof(T_out)>>
+        XSIMD_INLINE batch<T_out, A_out> batch_cast(batch<T_in, A_in> const& self, batch<T_out, A_out> const&, requires_arch<avx2>, requires_arch<sse2>) noexcept
+        {
+            // Select low bytes rather than saturating out-of-range values.
+            if constexpr (sizeof(T_in) == 8)
+            {
+                const auto indices = _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6);
+                return _mm256_castsi256_si128(_mm256_permutevar8x32_epi32(self, indices));
+            }
+            else
+            {
+                __m128i indices;
+                if constexpr (sizeof(T_in) == 4)
+                    indices = _mm_setr_epi8(0, 1, 4, 5, 8, 9, 12, 13, -1, -1, -1, -1, -1, -1, -1, -1);
+                else
+                    indices = _mm_setr_epi8(0, 2, 4, 6, 8, 10, 12, 14, -1, -1, -1, -1, -1, -1, -1, -1);
+                const auto packed = _mm256_shuffle_epi8(self, _mm256_broadcastsi128_si256(indices));
+                return _mm256_castsi256_si128(_mm256_permute4x64_epi64(packed, _MM_SHUFFLE(3, 1, 2, 0)));
+            }
+        }
+
         // bitwise_and
         template <class A, class T, class = std::enable_if_t<std::is_integral_v<T>>>
         XSIMD_INLINE batch<T, A> bitwise_and(batch<T, A> const& self, batch<T, A> const& other, requires_arch<avx2>) noexcept

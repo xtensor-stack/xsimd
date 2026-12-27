@@ -24,6 +24,14 @@ namespace xsimd
     {
         using namespace types;
 
+        // batch_cast
+        template <class A_out, class T_out, class T_in, class A_in,
+                  class = std::enable_if_t<std::is_integral_v<T_in> && std::is_integral_v<T_out> && sizeof(T_in) == 2 && sizeof(T_out) == 1>>
+        XSIMD_INLINE batch<T_out, A_out> batch_cast(batch<T_in, A_in> const& self, batch<T_out, A_out> const&, requires_arch<avx512bw>, requires_arch<avx2>) noexcept
+        {
+            return _mm512_cvtepi16_epi8(self);
+        }
+
         namespace detail
         {
             template <class A, class T, int Cmp>
