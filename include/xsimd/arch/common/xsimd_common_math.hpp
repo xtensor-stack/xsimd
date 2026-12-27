@@ -329,116 +329,214 @@ namespace xsimd
                                           >(x);
                 }
 
-                static XSIMD_INLINE batch_type erfc3(const batch_type& x) noexcept
+                // the functions below are the rational approximations of FreeBSD msun s_erff.c:
+                // Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+                // Permission to use, copy, modify, and distribute this software is
+                // freely granted, provided that this notice is preserved.
+                // (erf(x) - x) / x, z is x*x, |x| < 0.84375
+                static XSIMD_INLINE batch_type small(const batch_type& z) noexcept
                 {
-                    return (batch_type(1.) - x) * detail::horner<batch_type,
-                                                                 0x3f7ffffe, //   9.9999988e-01
-                                                                 0xbe036d7e, //  -1.2834737e-01
-                                                                 0xbfa11698, //  -1.2585020e+00
-                                                                 0xbffc9284, //  -1.9732213e+00
-                                                                 0xc016c985, //  -2.3560498e+00
-                                                                 0x3f2cff3b, //   6.7576951e-01
-                                                                 0xc010d956, //  -2.2632651e+00
-                                                                 0x401b5680, //   2.4271545e+00
-                                                                 0x41aa8e55 //   2.1319498e+01
-                                                                 >(x);
+                    batch_type p(-1.86261395e-03f);
+                    p = fma(p, z, batch_type(-3.36030394e-01f));
+                    p = fma(p, z, batch_type(1.28379166e-01f));
+                    batch_type q(-1.98859372e-03f);
+                    q = fma(q, z, batch_type(2.16070414e-02f));
+                    q = fma(q, z, batch_type(3.12324315e-01f));
+                    q = fma(q, z, batch_type(1.f));
+                    return p / q;
+                }
+
+                // erf(x) - erx, s is |x| - 1, 0.84375 <= |x| < 1.25
+                static XSIMD_INLINE batch_type middle(const batch_type& s) noexcept
+                {
+                    batch_type p(8.67677554e-02f);
+                    p = fma(p, s, batch_type(-2.09395722e-01f));
+                    p = fma(p, s, batch_type(4.15109307e-01f));
+                    p = fma(p, s, batch_type(3.65041046e-06f));
+                    batch_type q(3.92478965e-02f);
+                    q = fma(q, s, batch_type(3.71248513e-01f));
+                    q = fma(q, s, batch_type(4.95560974e-01f));
+                    q = fma(q, s, batch_type(1.f));
+                    return p / q;
+                }
+
+                // log(x * erfc(x)) + x*x + 0.5625, s is 1/(x*x), 1.25 <= x < 1/0.35
+                static XSIMD_INLINE batch_type tail1(const batch_type& s) noexcept
+                {
+                    batch_type p(-6.91554189e-01f);
+                    p = fma(p, s, batch_type(-1.66828310e+00f));
+                    p = fma(p, s, batch_type(-5.43658376e-01f));
+                    p = fma(p, s, batch_type(-9.88156721e-03f));
+                    batch_type q(5.53855181e-01f);
+                    q = fma(q, s, batch_type(4.10799170e+00f));
+                    q = fma(q, s, batch_type(4.48581553e+00f));
+                    q = fma(q, s, batch_type(1.f));
+                    return p / q;
+                }
+
+                // same as tail1 for x >= 1/0.35
+                static XSIMD_INLINE batch_type tail2(const batch_type& s) noexcept
+                {
+                    batch_type p(-1.84115684e+00f);
+                    p = fma(p, s, batch_type(-5.48049808e-01f));
+                    p = fma(p, s, batch_type(-9.86496918e-03f));
+                    batch_type q(-7.61900663e-01f);
+                    q = fma(q, s, batch_type(3.04982710e+00f));
+                    q = fma(q, s, batch_type(4.87132740e+00f));
+                    q = fma(q, s, batch_type(1.f));
+                    return p / q;
+                }
+
+                static XSIMD_INLINE batch_type erx() noexcept { return batch_type(8.42697144e-01f); }
+
+                // erfc(x) for x >= 1.25
+                static XSIMD_INLINE batch_type tail(const batch_type& x) noexcept
+                {
+                    const batch_type s = batch_type(1.f) / (x * x);
+                    const auto near = x < batch_type(1.f / 0.35f);
+                    batch_type r;
+                    if (all(near))
+                        r = tail1(s);
+                    else if (none(near))
+                        r = tail2(s);
+                    else
+                        r = select(near, tail1(s), tail2(s));
+                    // z has few enough bits for z*z to be exact, which keeps the
+                    // rounding error of x*x out of the exponential
+                    const batch_type z = bitwise_and(x, batch_type(bit_cast<float>(uint32_t(0xffffe000u))));
+                    const batch_type u = fnma(z, z, batch_type(-0.5625f));
+                    const batch_type v = exp(fma(z - x, z + x, r));
+                    const auto deep = x > batch_type(9.f);
+                    if (any(deep))
+                    {
+                        // exp(u) would flush to 0 before the product becomes subnormal
+                        const batch_type h = exp(u * batch_type(0.5f));
+                        return select(deep, h * (h * v / x), exp(u) * v / x);
+                    }
+                    return exp(u) * v / x;
                 }
             };
 
             template <class A>
             struct erf_kernel<batch<double, A>>
             {
+                // Rational approximations from FreeBSD msun s_erf.c:
+                // Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+                // Permission to use, copy, modify, and distribute this software is
+                // freely granted, provided that this notice is preserved.
                 using batch_type = batch<double, A>;
-                // computes erf(a0)/a0
-                // x is sqr(a0) and 0 <= abs(a0) <= 0.65
-                static XSIMD_INLINE batch_type erf1(const batch_type& x) noexcept
+
+                // (erf(x) - x) / x, z is x*x, |x| < 0.84375
+                static XSIMD_INLINE batch_type small(const batch_type& z) noexcept
                 {
-                    return detail::horner<batch_type,
-                                          0x3ff20dd750429b61ull, // 1.12837916709551
-                                          0x3fc16500f106c0a5ull, // 0.135894887627278
-                                          0x3fa4a59a4f02579cull, // 4.03259488531795E-02
-                                          0x3f53b7664358865aull, // 1.20339380863079E-03
-                                          0x3f110512d5b20332ull // 6.49254556481904E-05
-                                          >(x)
-                        / detail::horner<batch_type,
-                                         0x3ff0000000000000ull, // 1
-                                         0x3fdd0a84eb1ca867ull, // 0.453767041780003
-                                         0x3fb64536ca92ea2full, // 8.69936222615386E-02
-                                         0x3f8166f75999dbd1ull, // 8.49717371168693E-03
-                                         0x3f37ea4332348252ull // 3.64915280629351E-04
-                                         >(x);
+                    batch_type p(-2.37630166566501626084e-05);
+                    p = fma(p, z, batch_type(-5.77027029648944159157e-03));
+                    p = fma(p, z, batch_type(-2.84817495755985104766e-02));
+                    p = fma(p, z, batch_type(-3.25042107247001499370e-01));
+                    p = fma(p, z, batch_type(1.28379167095512558561e-01));
+                    batch_type q(-3.96022827877536812320e-06);
+                    q = fma(q, z, batch_type(1.32494738004321644526e-04));
+                    q = fma(q, z, batch_type(5.08130628187576562776e-03));
+                    q = fma(q, z, batch_type(6.50222499887672944485e-02));
+                    q = fma(q, z, batch_type(3.97917223959155352819e-01));
+                    q = fma(q, z, batch_type(1.));
+                    return p / q;
                 }
 
-                // computes erfc(x)*exp(x*x)
-                // 0.65 <= abs(x) <= 2.2
-                static XSIMD_INLINE batch_type erfc2(const batch_type& x) noexcept
+                // erf(x) - erx, s is |x| - 1, 0.84375 <= |x| < 1.25
+                static XSIMD_INLINE batch_type middle(const batch_type& s) noexcept
                 {
-                    return detail::horner<batch_type,
-                                          0x3feffffffbbb552bull, // 0.999999992049799
-                                          0x3ff54dfe9b258a60ull, // 1.33154163936765
-                                          0x3fec1986509e687bull, // 0.878115804155882
-                                          0x3fd53dd7a67c7e9full, // 0.331899559578213
-                                          0x3fb2488a6b5cb5e5ull, // 7.14193832506776E-02
-                                          0x3f7cf4cfe0aacbb4ull, // 7.06940843763253E-03
-                                          0x0ull // 0
-                                          >(x)
-                        / detail::horner<batch_type,
-                                         0x3ff0000000000000ull, // 1
-                                         0x4003adeae79b9708ull, // 2.45992070144246
-                                         0x40053b1052dca8bdull, // 2.65383972869776
-                                         0x3ff9e677c2777c3cull, // 1.61876655543871
-                                         0x3fe307622fcff772ull, // 0.594651311286482
-                                         0x3fc033c113a7deeeull, // 0.126579413030178
-                                         0x3f89a996639b0d00ull // 1.25304936549413E-02
-                                         >(x);
+                    batch_type p(-2.16637559486879084300e-03);
+                    p = fma(p, s, batch_type(3.54783043256182359371e-02));
+                    p = fma(p, s, batch_type(-1.10894694282396677476e-01));
+                    p = fma(p, s, batch_type(3.18346619901161753674e-01));
+                    p = fma(p, s, batch_type(-3.72207876035701323847e-01));
+                    p = fma(p, s, batch_type(4.14856118683748331666e-01));
+                    p = fma(p, s, batch_type(-2.36211856075265944077e-03));
+                    batch_type q(1.19844998467991074170e-02);
+                    q = fma(q, s, batch_type(1.36370839120290507362e-02));
+                    q = fma(q, s, batch_type(1.26171219808761642112e-01));
+                    q = fma(q, s, batch_type(7.18286544141962662868e-02));
+                    q = fma(q, s, batch_type(5.40397917702171048937e-01));
+                    q = fma(q, s, batch_type(1.06420880400844228286e-01));
+                    q = fma(q, s, batch_type(1.));
+                    return p / q;
                 }
 
-                // computes erfc(x)*exp(x*x)
-                // 2.2 <= abs(x) <= 6
-                static XSIMD_INLINE batch_type erfc3(const batch_type& x) noexcept
+                // log(x * erfc(x)) + x*x + 0.5625, s is 1/(x*x), 1.25 <= x < 1/0.35
+                static XSIMD_INLINE batch_type tail1(const batch_type& s) noexcept
                 {
-                    return detail::horner<batch_type,
-                                          0x3fefff5a9e697ae2ull, // 0.99992114009714
-                                          0x3ff9fa202deb88e5ull, // 1.62356584489367
-                                          0x3ff44744306832aeull, // 1.26739901455873
-                                          0x3fe29be1cff90d94ull, // 0.581528574177741
-                                          0x3fc42210f88b9d43ull, // 0.157289620742839
-                                          0x3f971d0907ea7a92ull, // 2.25716982919218E-02
-                                          0x0ll // 0
-                                          >(x)
-                        / detail::horner<batch_type,
-                                         0x3ff0000000000000ull, // 1
-                                         0x400602f24bf3fdb6ull, // 2.75143870676376
-                                         0x400afd487397568full, // 3.37367334657285
-                                         0x400315ffdfd5ce91ull, // 2.38574194785344
-                                         0x3ff0cfd4cb6cde9full, // 1.05074004614827
-                                         0x3fd1d7ab774bb837ull, // 0.278788439273629
-                                         0x3fa47bd61bbb3843ull // 4.00072964526861E-02
-                                         >(x);
+                    batch_type p(-9.81432934416914548592e+00);
+                    p = fma(p, s, batch_type(-8.12874355063065934246e+01));
+                    p = fma(p, s, batch_type(-1.84605092906711035994e+02));
+                    p = fma(p, s, batch_type(-1.62396669462573470355e+02));
+                    p = fma(p, s, batch_type(-6.23753324503260060396e+01));
+                    p = fma(p, s, batch_type(-1.05586262253232909814e+01));
+                    p = fma(p, s, batch_type(-6.93858572707181764372e-01));
+                    p = fma(p, s, batch_type(-9.86494403484714822705e-03));
+                    batch_type q(-6.04244152148580987438e-02);
+                    q = fma(q, s, batch_type(6.57024977031928170135e+00));
+                    q = fma(q, s, batch_type(1.08635005541779435134e+02));
+                    q = fma(q, s, batch_type(4.29008140027567833386e+02));
+                    q = fma(q, s, batch_type(6.45387271733267880336e+02));
+                    q = fma(q, s, batch_type(4.34565877475229228821e+02));
+                    q = fma(q, s, batch_type(1.37657754143519042600e+02));
+                    q = fma(q, s, batch_type(1.96512716674392571292e+01));
+                    q = fma(q, s, batch_type(1.));
+                    return p / q;
                 }
 
-                // computes erfc(rx)*exp(rx*rx)
-                // x >=  6 rx = 1/x
-                static XSIMD_INLINE batch_type erfc4(const batch_type& x) noexcept
+                // same as tail1 for x >= 1/0.35
+                static XSIMD_INLINE batch_type tail2(const batch_type& s) noexcept
                 {
-                    return detail::horner<batch_type,
-                                          0xbc7e4ad1ec7d0000ll, // -2.627435221016534e-17
-                                          0x3fe20dd750429a16ll, // 5.641895835477182e-01
-                                          0x3db60000e984b501ll, // 2.000889609806154e-11
-                                          0xbfd20dd753ae5dfdll, // -2.820947949598745e-01
-                                          0x3e907e71e046a820ll, // 2.457786367990903e-07
-                                          0x3fdb1494cac06d39ll, // 4.231311779019112e-01
-                                          0x3f34a451701654f1ll, // 3.149699042180451e-04
-                                          0xbff105e6b8ef1a63ll, // -1.063940737150596e+00
-                                          0x3fb505a857e9ccc8ll, // 8.211757799454056e-02
-                                          0x40074fbabc514212ll, // 2.913930388669777e+00
-                                          0x4015ac7631f7ac4fll, // 5.418419628850713e+00
-                                          0xc0457e03041e9d8bll, // -4.298446704382794e+01
-                                          0x4055803d26c4ec4fll, // 8.600373238783617e+01
-                                          0xc0505fce04ec4ec5ll // -6.549694941594051e+01
-                                          >(x);
+                    batch_type p(-4.83519191608651397019e+02);
+                    p = fma(p, s, batch_type(-1.02509513161107724954e+03));
+                    p = fma(p, s, batch_type(-6.37566443368389627722e+02));
+                    p = fma(p, s, batch_type(-1.60636384855821916062e+02));
+                    p = fma(p, s, batch_type(-1.77579549177547519889e+01));
+                    p = fma(p, s, batch_type(-7.99283237680523006574e-01));
+                    p = fma(p, s, batch_type(-9.86494292470009928597e-03));
+                    batch_type q(-2.24409524465858183362e+01);
+                    q = fma(q, s, batch_type(4.74528541206955367215e+02));
+                    q = fma(q, s, batch_type(2.55305040643316442583e+03));
+                    q = fma(q, s, batch_type(3.19985821950859553908e+03));
+                    q = fma(q, s, batch_type(1.53672958608443695994e+03));
+                    q = fma(q, s, batch_type(3.25792512996573918826e+02));
+                    q = fma(q, s, batch_type(3.03380607434824582924e+01));
+                    q = fma(q, s, batch_type(1.));
+                    return p / q;
+                }
+
+                static XSIMD_INLINE batch_type erx() noexcept { return batch_type(8.45062911510467529297e-01); }
+
+                // erfc(x) for x >= 1.25
+                static XSIMD_INLINE batch_type tail(const batch_type& x) noexcept
+                {
+                    const batch_type s = batch_type(1.) / (x * x);
+                    const auto near = x < batch_type(1. / 0.35);
+                    batch_type r;
+                    if (all(near))
+                        r = tail1(s);
+                    else if (none(near))
+                        r = tail2(s);
+                    else
+                        r = select(near, tail1(s), tail2(s));
+                    // z has few enough bits for z*z to be exact, which keeps the
+                    // rounding error of x*x out of the exponential
+                    const batch_type z = bitwise_and(x, batch_type(bit_cast<double>(uint64_t(0xffffffff00000000ull))));
+                    const batch_type u = fnma(z, z, batch_type(-0.5625));
+                    const batch_type v = exp(fma(z - x, z + x, r));
+                    const auto deep = x > batch_type(26.);
+                    if (any(deep))
+                    {
+                        // exp(u) would flush to 0 before the product becomes subnormal
+                        const batch_type h = exp(u * batch_type(0.5));
+                        return select(deep, h * (h * v / x), exp(u) * v / x);
+                    }
+                    return exp(u) * v / x;
                 }
             };
+
         }
         /* origin: boost/simd/arch/common/simd/function/erf.hpp */
         /*
@@ -478,35 +576,28 @@ namespace xsimd
         XSIMD_INLINE batch<double, A> erf(batch<double, A> const& self, requires_arch<common>) noexcept
         {
             using batch_type = batch<double, A>;
-            batch_type x = abs(self);
-            batch_type xx = x * x;
-            batch_type lim1(0.65);
-            batch_type lim2(2.2);
-            auto test1 = x < lim1;
-            batch_type r1(0.);
-            if (any(test1))
+            using kernel_type = detail::erf_kernel<batch_type>;
+            const batch_type x = abs(self);
+            const auto small = x < batch_type(0.84375);
+            batch_type r(0.);
+            if (any(small))
             {
-                r1 = self * detail::erf_kernel<batch_type>::erf1(xx);
-                if (all(test1))
-                    return r1;
+                r = fma(self, kernel_type::small(self * self), self);
+                if (all(small))
+                    return r;
             }
-            auto test2 = x < lim2;
-            auto test3 = test2 && !test1;
-            batch_type ex = exp(-xx);
-            if (any(test3))
-            {
-                batch_type z = batch_type(1.) - ex * detail::erf_kernel<batch_type>::erfc2(x);
-                batch_type r2 = select(self < batch_type(0.), -z, z);
-                r1 = select(test1, r1, r2);
-                if (all(test1 || test3))
-                    return r1;
-            }
-            batch_type z = batch_type(1.) - ex * detail::erf_kernel<batch_type>::erfc3(x);
-            z = select(self < batch_type(0.), -z, z);
-#ifndef XSIMD_NO_INFINITIES
-            z = select(xsimd::isinf(self), sign(self), z);
+            // erf is 1 to double precision from 6 on
+            const auto middle = x < batch_type(1.25);
+            const auto large = !middle && x < batch_type(6.);
+            batch_type y(1.);
+            if (any(middle && !small))
+                y = select(middle, kernel_type::erx() + kernel_type::middle(x - batch_type(1.)), y);
+            if (any(large))
+                y = select(large, batch_type(1.) - kernel_type::tail(x), y);
+#ifndef XSIMD_NO_NANS
+            y = select(isnan(self), self, y);
 #endif
-            return select(test2, r1, z);
+            return select(small, r, select(self < batch_type(0.), -y, y));
         }
 
         // erfc
@@ -514,60 +605,82 @@ namespace xsimd
         XSIMD_INLINE batch<float, A> erfc(batch<float, A> const& self, requires_arch<common>) noexcept
         {
             using batch_type = batch<float, A>;
-            batch_type x = abs(self);
-            auto test0 = self < batch_type(0.);
-            batch_type r1(0.);
-            auto test1 = 3.f * x < 2.f;
-            batch_type z = x / (batch_type(1.) + x);
-            if (any(test1))
+            using kernel_type = detail::erf_kernel<batch_type>;
+            const batch_type x = abs(self);
+            const auto negative = self < batch_type(0.f);
+            const auto small = x < batch_type(0.84375f);
+            batch_type r(0.f);
+            if (any(small))
             {
-                r1 = detail::erf_kernel<batch_type>::erfc3(z);
-                if (all(test1))
-                    return select(test0, batch_type(2.) - r1, r1);
+                const batch_type y = kernel_type::small(self * self);
+                // subtracting from 0.5 loses less once erfc drops below 0.75
+                r = select(self < batch_type(0.25f),
+                           batch_type(1.f) - fma(self, y, self),
+                           batch_type(0.5f) - fma(self, y, self - batch_type(0.5f)));
+                if (all(small))
+                    return r;
             }
-
-            z -= batch_type(0.4f);
-            batch_type r2 = exp(-x * x) * detail::erf_kernel<batch_type>::erfc2(z);
-            r1 = select(test1, r1, r2);
-#ifndef XSIMD_NO_INFINITIES
-            r1 = select(x == constants::infinity<batch_type>(), batch_type(0.), r1);
+            const auto middle = x < batch_type(1.25f);
+            // erfc underflows to 0 before 11
+            const auto large = !middle && x < batch_type(11.f);
+            batch_type y(0.f);
+            if (any(middle && !small))
+            {
+                const batch_type t = kernel_type::middle(x - batch_type(1.f));
+                const batch_type c = batch_type(1.f) - kernel_type::erx();
+                y = select(middle, select(negative, kernel_type::erx() + t + batch_type(1.f), c - t), y);
+            }
+            if (any(large))
+            {
+                const batch_type t = kernel_type::tail(x);
+                y = select(large, select(negative, batch_type(2.f) - t, t), y);
+            }
+            y = select(negative && x >= batch_type(11.f), batch_type(2.f), y);
+#ifndef XSIMD_NO_NANS
+            y = select(isnan(self), self, y);
 #endif
-            return select(test0, batch_type(2.) - r1, r1);
+            return select(small, r, y);
         }
 
         template <class A>
         XSIMD_INLINE batch<double, A> erfc(batch<double, A> const& self, requires_arch<common>) noexcept
         {
             using batch_type = batch<double, A>;
-            batch_type x = abs(self);
-            batch_type xx = x * x;
-            batch_type lim1(0.65);
-            batch_type lim2(2.2);
-            auto test0 = self < batch_type(0.);
-            auto test1 = x < lim1;
-            batch_type r1(0.);
-            if (any(test1))
+            using kernel_type = detail::erf_kernel<batch_type>;
+            const batch_type x = abs(self);
+            const auto negative = self < batch_type(0.);
+            const auto small = x < batch_type(0.84375);
+            batch_type r(0.);
+            if (any(small))
             {
-                r1 = batch_type(1.) - x * detail::erf_kernel<batch_type>::erf1(xx);
-                if (all(test1))
-                    return select(test0, batch_type(2.) - r1, r1);
+                const batch_type y = kernel_type::small(self * self);
+                // subtracting from 0.5 loses less once erfc drops below 0.75
+                r = select(self < batch_type(0.25),
+                           batch_type(1.) - fma(self, y, self),
+                           batch_type(0.5) - fma(self, y, self - batch_type(0.5)));
+                if (all(small))
+                    return r;
             }
-            auto test2 = x < lim2;
-            auto test3 = test2 && !test1;
-            batch_type ex = exp(-xx);
-            if (any(test3))
+            const auto middle = x < batch_type(1.25);
+            // erfc underflows to 0 before 28 and 2 - erfc rounds to 2 from 6 on
+            const auto large = !middle && x < batch_type(28.);
+            batch_type y(0.);
+            if (any(middle && !small))
             {
-                batch_type z = ex * detail::erf_kernel<batch_type>::erfc2(x);
-                r1 = select(test1, r1, z);
-                if (all(test1 || test3))
-                    return select(test0, batch_type(2.) - r1, r1);
+                const batch_type t = kernel_type::middle(x - batch_type(1.));
+                const batch_type c = batch_type(1.) - kernel_type::erx();
+                y = select(middle, select(negative, kernel_type::erx() + t + batch_type(1.), c - t), y);
             }
-            batch_type z = ex * detail::erf_kernel<batch_type>::erfc3(x);
-            r1 = select(test2, r1, z);
-#ifndef XSIMD_NO_INFINITIES
-            r1 = select(x == constants::infinity<batch_type>(), batch_type(0.), r1);
+            if (any(large))
+            {
+                const batch_type t = kernel_type::tail(x);
+                y = select(large, select(negative, batch_type(2.) - t, t), y);
+            }
+            y = select(negative && x >= batch_type(28.), batch_type(2.), y);
+#ifndef XSIMD_NO_NANS
+            y = select(isnan(self), self, y);
 #endif
-            return select(test0, batch_type(2.) - r1, r1);
+            return select(small, r, y);
         }
 
         // estrin

@@ -181,3 +181,32 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
 #endif
+
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
+{
+    using T = typename B::value_type;
+    const T inf = std::numeric_limits<T>::infinity();
+    const auto first = [](B const& b)
+    {
+        std::array<T, B::size> out;
+        b.store_unaligned(out.data());
+        return out[0];
+    };
+
+    SUBCASE("erf and erfc accuracy")
+    {
+        for (double d : { -3., -0.5, 1e-10, 0.3, 0.7, 1., 1.5, 3., 5.5, 9.3, 20., 26.7 })
+        {
+            const T v = static_cast<T>(d);
+            const T e = static_cast<T>(std::erf(static_cast<long double>(v)));
+            const T c = static_cast<T>(std::erfc(static_cast<long double>(v)));
+            const auto ulp = [inf](T ref)
+            { return std::nextafter(std::fabs(ref), inf) - std::fabs(ref); };
+            INFO("erf and erfc of " << v);
+            CHECK(std::fabs(first(xsimd::erf(B(v))) - e) <= T(8) * ulp(e));
+            CHECK(std::fabs(first(xsimd::erfc(B(v))) - c) <= T(8) * ulp(c));
+        }
+    }
+}
+#endif
