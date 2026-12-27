@@ -404,16 +404,22 @@ namespace xsimd
                     // z has few enough bits for z*z to be exact, which keeps the
                     // rounding error of x*x out of the exponential
                     const batch_type z = bitwise_and(x, batch_type(bit_cast<float>(uint32_t(0xffffe000u))));
+                    // one exponential: -z*z - 0.5625 is exact and dominates the small
+                    // second term, so e is what the addition rounded away
                     const batch_type u = fnma(z, z, batch_type(-0.5625f));
-                    const batch_type v = exp(fma(z - x, z + x, r));
+                    batch_type v = fma(z - x, z + x, r);
+                    batch_type w = u + v;
+                    reassociation_barrier(w, "erfc tail");
+                    const batch_type e = v - (w - u);
                     const auto deep = x > batch_type(9.f);
                     if (any(deep))
                     {
-                        // exp(u) would flush to 0 before the product becomes subnormal
-                        const batch_type h = exp(u * batch_type(0.5f));
-                        return select(deep, h * (h * v / x), exp(u) * v / x);
+                        // exp(w) would flush to 0 before the quotient becomes subnormal
+                        const batch_type h = exp(w * batch_type(0.5f));
+                        return select(deep, h * (fma(h, e, h) / x), fma(exp(w), e, exp(w)) / x);
                     }
-                    return exp(u) * v / x;
+                    v = exp(w);
+                    return fma(v, e, v) / x;
                 }
             };
 
@@ -524,16 +530,22 @@ namespace xsimd
                     // z has few enough bits for z*z to be exact, which keeps the
                     // rounding error of x*x out of the exponential
                     const batch_type z = bitwise_and(x, batch_type(bit_cast<double>(uint64_t(0xffffffff00000000ull))));
+                    // one exponential: -z*z - 0.5625 is exact and dominates the small
+                    // second term, so e is what the addition rounded away
                     const batch_type u = fnma(z, z, batch_type(-0.5625));
-                    const batch_type v = exp(fma(z - x, z + x, r));
+                    batch_type v = fma(z - x, z + x, r);
+                    batch_type w = u + v;
+                    reassociation_barrier(w, "erfc tail");
+                    const batch_type e = v - (w - u);
                     const auto deep = x > batch_type(26.);
                     if (any(deep))
                     {
-                        // exp(u) would flush to 0 before the product becomes subnormal
-                        const batch_type h = exp(u * batch_type(0.5));
-                        return select(deep, h * (h * v / x), exp(u) * v / x);
+                        // exp(w) would flush to 0 before the quotient becomes subnormal
+                        const batch_type h = exp(w * batch_type(0.5));
+                        return select(deep, h * (fma(h, e, h) / x), fma(exp(w), e, exp(w)) / x);
                     }
-                    return exp(u) * v / x;
+                    v = exp(w);
+                    return fma(v, e, v) / x;
                 }
             };
 
