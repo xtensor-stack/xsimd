@@ -21,6 +21,10 @@
 #include <cstdint>
 #include <limits>
 
+#if !defined(__FAST_MATH__) && !defined(__wasm__) && defined(FE_INVALID) && defined(FE_DIVBYZERO)
+#define XSIMD_TEST_HAS_FP_EXCEPTIONS
+#endif
+
 namespace
 {
     template <class T>
@@ -31,46 +35,62 @@ namespace
             out[i] = detail::safe_division(lhs[i], rhs[i]);
         }
     }
+
+    constexpr std::size_t division_count = 1024;
+
+    template <class T>
+    void evaluate_divisions(std::array<T, division_count>& out)
+    {
+        std::array<T, division_count> lhs, rhs;
+        for (std::size_t i = 0; i < division_count; ++i)
+        {
+            lhs[i] = i % 3 == 0 ? T(0) : T(1);
+            rhs[i] = i % 3 == 2 ? T(2) : T(0);
+        }
+        // Keep the loop inputs unknown to the optimizer without disabling vectorization.
+        void (*volatile evaluate)(const T*, const T*, T*, std::size_t) = guarded_divisions<T>;
+        evaluate(lhs.data(), rhs.data(), out.data(), division_count);
+    }
 }
 
-TEST_CASE_TEMPLATE("[utils::safe_division] guarded zero denominators", T, float, double)
+TEST_CASE_TEMPLATE("[utils::safe_division] return values", T, float, double)
 {
-    constexpr std::size_t count = 1024;
-    std::array<T, count> lhs, rhs, out;
-    for (std::size_t i = 0; i < count; ++i)
+    std::array<T, division_count> out;
+    evaluate_divisions(out);
+    for (std::size_t i = 0; i < division_count; ++i)
     {
-        lhs[i] = i % 3 == 0 ? T(0) : T(1);
-        rhs[i] = i % 3 == 2 ? T(2) : T(0);
-    }
-    // Keep the loop inputs unknown to the optimizer without disabling vectorization.
-    void (*volatile evaluate)(const T*, const T*, T*, std::size_t) = guarded_divisions<T>;
-#if !defined(__FAST_MATH__) && !defined(__wasm__) && defined(FE_INVALID) && defined(FE_DIVBYZERO)
-    std::fenv_t saved;
-    const bool fenv_available = std::feholdexcept(&saved) == 0;
-#endif
-    evaluate(lhs.data(), rhs.data(), out.data(), count);
-#if !defined(__FAST_MATH__) && !defined(__wasm__) && defined(FE_INVALID) && defined(FE_DIVBYZERO)
-    const int raised = fenv_available ? std::fetestexcept(FE_INVALID | FE_DIVBYZERO) : 0;
-    const int restored = fenv_available ? std::fesetenv(&saved) : 0;
-    WARN_MESSAGE(fenv_available, "Floating-point exception flags are unavailable");
-    if (fenv_available)
-    {
-        CHECK_EQ(restored, 0);
-        CHECK_EQ(raised, 0);
-    }
-#endif
-    for (std::size_t i = 0; i < count; ++i)
-    {
-#ifdef __FAST_MATH__
-        if (i % 3 == 2)
+        if (i % 3 != 2)
         {
-            CHECK_SCALAR_EQ(out[i], T(0.5));
-            continue;
+            CHECK_EQ(out[i], (std::numeric_limits<T>::max)());
         }
+        else
+        {
+#ifdef __FAST_MATH__
+            CHECK_SCALAR_EQ(out[i], T(0.5));
+#else
+            CHECK_EQ(out[i], T(0.5));
 #endif
-        CHECK_EQ(out[i], i % 3 == 2 ? T(0.5) : (std::numeric_limits<T>::max)());
+        }
     }
 }
+
+#ifdef XSIMD_TEST_HAS_FP_EXCEPTIONS
+TEST_CASE_TEMPLATE("[utils::safe_division] guarded divisions do not raise exceptions", T, float, double)
+{
+    std::array<T, division_count> out;
+    std::fenv_t saved;
+    if (std::feholdexcept(&saved) != 0)
+    {
+        WARN_MESSAGE(false, "Floating-point exception flags are unavailable");
+        return;
+    }
+    evaluate_divisions(out);
+    const int raised = std::fetestexcept(FE_INVALID | FE_DIVBYZERO);
+    const int restored = std::fesetenv(&saved);
+    CHECK_EQ(restored, 0);
+    CHECK_EQ(raised, 0);
+}
+#endif
 
 TEST_CASE("[utils::make_bit_mask] single bit")
 {
