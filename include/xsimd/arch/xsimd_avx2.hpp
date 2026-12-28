@@ -1274,7 +1274,7 @@ namespace xsimd
             XSIMD_INLINE __m256i avx_to_i(__m256i x) { return x; }
         }
 
-        template <class T, class A>
+        template <class A, class T, class = std::enable_if_t<detail::uses_vector_mask_v<T, A>>>
         XSIMD_INLINE void store(batch_bool<T, A> b, bool* mem, requires_arch<avx2>) noexcept
         {
             detail::store_bool_avx2(detail::avx_to_i(b), mem, T {});

@@ -532,6 +532,51 @@ struct batch_bool_test
         }
     }
 
+    void test_store_as() const
+    {
+        constexpr size_t offset_max = 2;
+        for (size_t pattern = 0; pattern < 4; ++pattern)
+        {
+            bool_array_type expected;
+            for (size_t i = 0; i < size; ++i)
+            {
+                expected[i] = pattern == 1 || (pattern == 2 && i % 2 == 0)
+                    || (pattern == 3 && i % 3 == 1);
+            }
+            auto mask = batch_bool_type::load_unaligned(expected.data());
+
+            for (size_t offset = 0; offset < offset_max; ++offset)
+            {
+                alignas(xsimd::default_arch::alignment()) std::array<bool, size + offset_max> storage;
+                storage.fill(true);
+                for (size_t i = 0; i < size; ++i)
+                {
+                    storage[offset + i] = !expected[i];
+                }
+
+                if (offset == 0)
+                {
+                    xsimd::store_as(storage.data(), mask, xsimd::aligned_mode());
+                }
+                else
+                {
+                    xsimd::store_as(storage.data() + offset, mask, xsimd::unaligned_mode());
+                }
+                CHECK_UNARY(memcmp(storage.data() + offset, expected.data(), sizeof(expected)) == 0);
+                // The store should modify exactly one batch of lanes.
+                CHECK_UNARY(storage[size + offset]);
+                if (offset != 0)
+                {
+                    CHECK_UNARY(storage[0]);
+                }
+                else
+                {
+                    CHECK_UNARY(storage[size + offset_max - 1]);
+                }
+            }
+        }
+    }
+
     void test_any_all() const
     {
         auto bool_g = xsimd::get_bool<batch_bool_type> {};
@@ -936,6 +981,8 @@ TEST_CASE_TEMPLATE("[xsimd batch bool]", B, BATCH_TYPES)
     SUBCASE("constructors") { Test.test_constructors(); }
 
     SUBCASE("load store") { Test.test_load_store(); }
+
+    SUBCASE("store_as") { Test.test_store_as(); }
 
     SUBCASE("any all") { Test.test_any_all(); }
 

@@ -2043,7 +2043,7 @@ namespace xsimd
             XSIMD_INLINE __m128i sse_to_i(__m128i x) { return x; }
         }
 
-        template <class T, class A>
+        template <class A, class T, class = std::enable_if_t<std::is_same_v<typename batch_bool<T, A>::register_type, typename batch<T, A>::register_type>>>
         XSIMD_INLINE void store(batch_bool<T, A> b, bool* mem, requires_arch<sse2>) noexcept
         {
             detail::store_bool_sse2(detail::sse_to_i(b), mem, T {});
