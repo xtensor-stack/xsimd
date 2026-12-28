@@ -418,14 +418,29 @@ namespace xsimd
         XSIMD_INLINE batch<T, A> atan2(batch<T, A> const& self, batch<T, A> const& other, requires_arch<common>) noexcept
         {
             using batch_type = batch<T, A>;
-            const batch_type q = select(self == batch_type(0.), batch_type(0.), abs(self / other)); // atan2(+-0, +-0): 0 / 0 would be NaN
+            // atan2(+-0, +-0): 0 / 0 would be NaN; atan2(+-inf, +-inf): inf / inf would be NaN
+#ifndef XSIMD_NO_INFINITIES
+            const auto both_inf = isinf(self) && isinf(other);
+            const batch_type q = select(both_inf, batch_type(1.), select(self == batch_type(0.), batch_type(0.), abs(self / other)));
+#else
+            const batch_type q = select(self == batch_type(0.), batch_type(0.), abs(self / other));
+#endif
 #ifdef __FAST_MATH__
+#ifndef XSIMD_NO_INFINITIES
+            const batch_type q_p = select(both_inf, batch_type(1.), abs(other / self));
+#else
             const batch_type q_p = abs(other / self);
+#endif
 #else
             const batch_type q_p = 1. / q;
 #endif
             const batch_type z = detail::kernel_atan(q, q_p);
-            return select(signnz(other) > batch_type(0.), z, constants::pi<batch_type>() - z) * signnz(self);
+            const batch_type res = select(signnz(other) > batch_type(0.), z, constants::pi<batch_type>() - z) * signnz(self);
+#ifndef XSIMD_NO_NANS
+            return select(isnan(self) || isnan(other), constants::nan<batch_type>(), res);
+#else
+            return res;
+#endif
         }
 
         // cos
