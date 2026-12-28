@@ -18,7 +18,6 @@
 #include "./xsimd_constants.hpp"
 
 #include <complex>
-#include <limits>
 #include <type_traits>
 
 // This set of macros allows the synthesis of identifiers using a template and
@@ -1227,8 +1226,7 @@ namespace xsimd
         {
             batch<T, A> estimate = detail_rvv::rvvfrsqrt7(arg);
             batch<T, A> approx = estimate * (1.5 - (0.5 * arg * estimate * estimate));
-            auto special = (arg == batch<T, A>(T(0))) |
-                           (arg == batch<T, A>(std::numeric_limits<T>::infinity()));
+            auto special = (arg == batch<T, A>(T(0))) || isinf(arg, A {});
             return select(special, estimate, approx, rvv {});
         }
 
