@@ -1020,6 +1020,11 @@ TEST_CASE("emulated batch_bool construction")
     CHECK(values.get(0) == 1.f);
     CHECK(values.get(1) == 2.f);
     CHECK(values.get(2) == 3.f);
+
+    CHECK_UNARY(xsimd::any(lanes));
+    CHECK_FALSE(xsimd::all(lanes));
+    xsimd::batch<float, xsimd::emulated<96>> const others(4.f, 5.f, 6.f);
+    CHECK(xsimd::select(lanes, values, others).get(1) == 5.f);
 }
 #endif
 
