@@ -1098,7 +1098,39 @@ namespace xsimd
         template <class A, class T>
         XSIMD_INLINE batch<T, A> hypot(batch<T, A> const& self, batch<T, A> const& other, requires_arch<common>) noexcept
         {
-            return sqrt(fma(self, self, other * other));
+            using batch_type = batch<T, A>;
+            if constexpr (std::is_floating_point_v<T>)
+            {
+                // Scale by a power of two so that the squares neither overflow nor
+                // underflow: both the scaling and its inverse are exact.
+                constexpr bool single = std::is_same_v<T, float>;
+                const batch_type ax = abs(self), ay = abs(other);
+                const batch_type m = max(ax, ay);
+                const batch_type hi(single ? T(0x1p60) : T(0x1p500));
+                const batch_type lo(single ? T(0x1p-60) : T(0x1p-500));
+                const auto huge = m > hi;
+                const auto tiny = m < lo;
+                // the usual case needs no scaling; NaN lanes fall through
+                if (all(m >= lo && m <= hi))
+                    return sqrt(fma(self, self, other * other));
+                const batch_type up(single ? T(0x1p90) : T(0x1p600));
+                const batch_type down(single ? T(0x1p-90) : T(0x1p-600));
+                const batch_type scale = select(huge, down, select(tiny, up, batch_type(1.)));
+                const batch_type unscale = select(huge, up, select(tiny, down, batch_type(1.)));
+                const batch_type x = ax * scale, y = ay * scale;
+                const batch_type r = sqrt(fma(x, x, y * y)) * unscale;
+#ifndef XSIMD_NO_INFINITIES
+                // an infinite side wins over a NaN one
+                const batch_type inf = constants::infinity<batch_type>();
+                return select(ax == inf || ay == inf, inf, r);
+#else
+                return r;
+#endif
+            }
+            else
+            {
+                return sqrt(fma(self, self, other * other));
+            }
         }
 
         // ipow
