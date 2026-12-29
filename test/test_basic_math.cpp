@@ -181,3 +181,36 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
 #endif
+
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[complex edge cases]", B, BATCH_COMPLEX_TYPES)
+{
+    using C = typename B::value_type;
+    using T = typename C::value_type;
+    using L = std::complex<long double>;
+    const T big = std::numeric_limits<T>::max() / T(8);
+    const T tiny = std::numeric_limits<T>::min() * T(8);
+    const auto check = [](B const& got, L ref)
+    {
+        const C r(static_cast<T>(ref.real()), static_cast<T>(ref.imag()));
+        CHECK(std::abs(got.get(0) - r) <= T(8) * std::numeric_limits<T>::epsilon() * std::abs(r));
+    };
+
+    SUBCASE("division far from 1")
+    {
+        for (T s : { big, tiny, T(1) })
+            for (T t : { s, T(1) })
+            {
+                const C x(T(3) * t, T(-1) * t), y(T(2) * s, T(5) * s);
+                const L ref = L(x) / L(y);
+                // long double may be no wider than double
+                if (std::abs(ref) < static_cast<long double>(std::numeric_limits<T>::max())
+                    && std::abs(ref) > static_cast<long double>(std::numeric_limits<T>::min()))
+                {
+                    INFO(x << " / " << y);
+                    check(B(x) / B(y), ref);
+                }
+            }
+    }
+}
+#endif
