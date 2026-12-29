@@ -181,3 +181,29 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
 #endif
+
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[complex edge cases]", B, BATCH_COMPLEX_TYPES)
+{
+    using C = typename B::value_type;
+    using T = typename C::value_type;
+    using L = std::complex<long double>;
+    const T big = std::numeric_limits<T>::max() / T(8);
+    const T tiny = std::numeric_limits<T>::min() * T(8);
+    const auto check = [](B const& got, L ref)
+    {
+        const C r(static_cast<T>(ref.real()), static_cast<T>(ref.imag()));
+        CHECK(std::abs(got.get(0) - r) <= T(8) * std::numeric_limits<T>::epsilon() * std::abs(r));
+    };
+
+    SUBCASE("atan and atanh of small and huge arguments")
+    {
+        for (C z : { C(T(1e-6), T(-1e-7)), C(T(-1e-7), T(1e-6)), C(tiny, -tiny), C(big, -big), C(T(0.5), T(-2)) })
+        {
+            INFO("z = " << z);
+            check(xsimd::atan(B(z)), std::atan(L(z)));
+            check(xsimd::atanh(B(z)), std::atanh(L(z)));
+        }
+    }
+}
+#endif
