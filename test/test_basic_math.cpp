@@ -180,4 +180,47 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
+
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[complex edge cases]", B, BATCH_COMPLEX_TYPES)
+{
+    using C = typename B::value_type;
+    using T = typename C::value_type;
+    // expected values are spelled out: std::complex<long double> is not accurate everywhere
+    const auto check = [](B const& got, C const& ref)
+    {
+        CHECK(std::abs(got.get(0) - ref) <= T(8) * std::numeric_limits<T>::epsilon() * std::abs(ref));
+    };
+
+    SUBCASE("atan and atanh of small and huge arguments")
+    {
+        const T big = std::numeric_limits<T>::max() / T(8);
+        const T tiny = std::numeric_limits<T>::min() * T(8);
+        const T inv = T(0.5) / big; // real and imaginary part of 1 / (big - i big)
+        const T pio2 = T(1.5707963267948966);
+        const struct
+        {
+            C z, atan, atanh;
+        } cases[] = {
+            { C(T(0x1p-20), T(-0x1p-23)),
+              C(T(9.5367431640597443e-7), T(-1.1920928955067339e-7)),
+              C(T(9.5367431640652557e-7), T(-1.1920928955088911e-7)) },
+            { C(T(-0x1p-23), T(0x1p-20)),
+              C(T(-1.1920928955088911e-7), T(9.5367431640652557e-7)),
+              C(T(-1.1920928955067339e-7), T(9.5367431640597443e-7)) },
+            { C(tiny, -tiny), C(tiny, -tiny), C(tiny, -tiny) },
+            { C(big, -big), C(pio2, -inv), C(inv, -pio2) },
+            { C(T(0.5), T(-2)),
+              C(T(1.421546861001807), T(-0.50037000005253102)),
+              C(T(0.096415620202996167), T(-1.1265564408348223)) },
+        };
+        for (auto const& c : cases)
+        {
+            INFO("z = " << c.z);
+            check(xsimd::atan(B(c.z)), c.atan);
+            check(xsimd::atanh(B(c.z)), c.atanh);
+        }
+    }
+}
+#endif
 #endif
