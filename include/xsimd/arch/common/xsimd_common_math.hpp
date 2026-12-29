@@ -157,6 +157,17 @@ namespace xsimd
             return self;
         }
 
+        namespace detail
+        {
+            // Right shift filling with zeros, for lanes whose sign bit is clear or
+            // whose result is discarded. AVX2 and SSE have no 64-bit arithmetic shift.
+            template <int N, class T, class A>
+            XSIMD_INLINE batch<T, A> shift_right_zero(batch<T, A> const& x) noexcept
+            {
+                return ::xsimd::bitwise_cast<T>(::xsimd::bitwise_cast<std::make_unsigned_t<T>>(x) >> N);
+            }
+        }
+
         // cbrt
         /* origin: boost/simd/arch/common/simd/function/cbrt.hpp */
         /*
@@ -1075,7 +1086,7 @@ namespace xsimd
             i_type m1f = constants::mask1frexp<batch_type>();
             i_type r1 = m1f & ::xsimd::bitwise_cast<int_type>(self);
             batch_type x = self & ::xsimd::bitwise_cast<T>(~m1f);
-            exp = (r1 >> constants::nmb<batch_type>()) - constants::maxexponentm1<batch_type>();
+            exp = detail::shift_right_zero<constants::nmb<batch_type>()>(r1) - constants::maxexponentm1<batch_type>();
             exp = select(batch_bool_cast<typename i_type::value_type>(self != batch_type(0.)), exp, i_type(typename i_type::value_type(0)));
             return select((self != batch_type(0.)), x | ::xsimd::bitwise_cast<T>(constants::mask2frexp<batch_type>()), batch_type(0.));
         }
