@@ -166,6 +166,76 @@ private:
     }
 };
 
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
+{
+    using T = typename B::value_type;
+    const T inf = std::numeric_limits<T>::infinity();
+    const T nan = std::numeric_limits<T>::quiet_NaN();
+    const auto first = [](B const& b)
+    {
+        std::array<T, B::size> out;
+        b.store_unaligned(out.data());
+        return out[0];
+    };
+
+    SUBCASE("lgamma accuracy and limits")
+    {
+        for (double d : { 1e-20, 0.5, 0.9999, 1.0001, 1.4616, 1.9999, 2.0001, 5.5, 100., -0.5, -1.5, -50.5 })
+        {
+            const T v = static_cast<T>(d);
+            const T ref = static_cast<T>(std::lgamma(static_cast<long double>(v)));
+            INFO("lgamma(" << v << ")");
+            const T ulp = std::nextafter(std::fabs(ref), inf) - std::fabs(ref);
+            CHECK(std::fabs(first(xsimd::lgamma(B(v))) - ref) <= T(8) * ulp);
+        }
+        for (T v : { T(0), T(-3), -std::numeric_limits<T>::max() / T(2), inf, -inf })
+        {
+            INFO("lgamma(" << v << ")");
+            CHECK(first(xsimd::lgamma(B(v))) == inf);
+        }
+        CHECK(std::isnan(first(xsimd::lgamma(B(nan)))));
+    }
+
+    SUBCASE("lgamma next to its negative zeros")
+    {
+        // the closest doubles, and floats, to some of the zeros
+        const bool single = sizeof(T) == sizeof(float);
+        // { argument, lgamma of it }, for double and for float
+        const double cases[][4] = {
+            { -0x1.3a7fc9600f86cp+1, 5.6191923589500965e-17, -0x1.3a7fcap+1, -1.1287842529645816e-7 },
+            { -0x1.5fb410a1bd901p+1, 1.7335092440245009e-16, -0x1.5fb41p+1, -1.4418167987778364e-7 },
+            { -0x1.9260dbc9e59afp+1, 1.6978655906121084e-15, -0x1.9260dcp+1, -1.9605461541614247e-7 }
+        };
+        for (auto const& c : cases)
+        {
+            const T v = static_cast<T>(c[single ? 2 : 0]);
+            const T ref = static_cast<T>(c[single ? 3 : 1]);
+            INFO("lgamma(" << v << ")");
+            CHECK(std::fabs(first(xsimd::lgamma(B(v))) - ref) <= T(single ? 4 : 2048) * (std::nextafter(std::fabs(ref), inf) - std::fabs(ref)) + T(1e-18));
+        }
+    }
+
+    SUBCASE("lgamma of a tiny negative number")
+    {
+        for (T v : { T(-1e-10), T(-1e-20), T(-1e-35) })
+        {
+            INFO("lgamma(" << v << ")");
+            CHECK(first(xsimd::lgamma(B(v))) == doctest::Approx(std::lgamma(v)));
+        }
+        // double lgamma of subnormals needs a subnormal double log, which is
+        // accurate for float only
+        // (armv7 NEON flushes subnormals to zero)
+        if (sizeof(T) == sizeof(float) && !(XSIMD_WITH_NEON && !XSIMD_WITH_NEON64))
+        {
+            const T v = std::numeric_limits<T>::denorm_min() * T(1000);
+            INFO("lgamma(" << v << ")");
+            CHECK(first(xsimd::lgamma(B(v))) == doctest::Approx(std::lgamma(v)));
+        }
+    }
+}
+#endif
+
 TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 {
     basic_math_test<B> Test;
