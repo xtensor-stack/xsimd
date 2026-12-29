@@ -180,4 +180,46 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
+
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[complex edge cases]", B, BATCH_COMPLEX_TYPES)
+{
+    using C = typename B::value_type;
+    using T = typename C::value_type;
+    // expected values are spelled out: std::complex<long double> is not accurate everywhere
+    const auto check = [](B const& got, C const& ref)
+    {
+        CHECK(std::abs(got.get(0) - ref) <= T(8) * std::numeric_limits<T>::epsilon() * std::abs(ref));
+    };
+
+    SUBCASE("log next to the unit circle")
+    {
+        const struct
+        {
+            C z, log;
+        } cases[] = {
+            { C(T(1 - 0x1p-17), T(-0x1p-24)), C(T(-7.6294236334521034e-6), T(-5.9605099526210914e-8)) },
+            { C(T(1), T(0x1p-13)), C(T(7.4505805414126774e-9), T(0.0001220703118936702)) },
+            { C(T(-0x1p-13), T(1)), C(T(7.4505805414126774e-9), T(1.5709183971067903)) },
+        };
+        for (auto const& c : cases)
+        {
+            INFO("z = " << c.z);
+            check(xsimd::log(B(c.z)), c.log);
+        }
+    }
+
+    SUBCASE("pow with an overflowing factor")
+    {
+        const C x(T(-13.8902), T(-7.69764));
+        // |x| ^ re(y) overflows, but exp(-im(y) arg(x)) brings it back in range
+        const bool single = sizeof(T) == sizeof(float);
+        const C y(single ? T(40) : T(300), single ? T(-20) : T(-100));
+        const T got = std::abs(xsimd::pow(B(x), B(y)).get(0));
+        const T ref = static_cast<T>(single ? 1.3884395803125266e+25 : 6.2971126545919809e+245);
+        CHECK(std::isfinite(got));
+        CHECK(std::abs(got - ref) <= T(1e-3) * ref);
+    }
+}
+#endif
 #endif
