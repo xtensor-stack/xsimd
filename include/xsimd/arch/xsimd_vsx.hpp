@@ -664,12 +664,18 @@ namespace xsimd
         template <class A>
         XSIMD_INLINE batch<float, A> rsqrt(batch<float, A> const& val, requires_arch<vsx>) noexcept
         {
-            return vec_rsqrt(val.data);
+            batch<float, A> const refined = vec_rsqrt(val.data);
+            batch<float, A> const approx = vec_rsqrte(val.data);
+            // the refinement computes 0 * inf for those, though the estimate is exact
+            return select(val == batch<float, A>(float(0)) || isinf(val), approx, refined);
         }
         template <class A>
         XSIMD_INLINE batch<double, A> rsqrt(batch<double, A> const& val, requires_arch<vsx>) noexcept
         {
-            return vec_rsqrt(val.data);
+            batch<double, A> const refined = vec_rsqrt(val.data);
+            batch<double, A> const approx = vec_rsqrte(val.data);
+            // the refinement computes 0 * inf for those, though the estimate is exact
+            return select(val == batch<double, A>(double(0)) || isinf(val), approx, refined);
         }
 
         // select

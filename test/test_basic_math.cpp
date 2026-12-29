@@ -180,7 +180,6 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
-#endif
 
 #ifndef __FAST_MATH__
 TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
@@ -210,4 +209,5 @@ TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
         }
     }
 }
+#endif
 #endif
