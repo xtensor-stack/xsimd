@@ -180,4 +180,39 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
+{
+    using T = typename B::value_type;
+    const T inf = std::numeric_limits<T>::infinity();
+    const auto first = [](B const& b)
+    {
+        std::array<T, B::size> out;
+        b.store_unaligned(out.data());
+        return out[0];
+    };
+
+    SUBCASE("the exp family is finite up to the overflow limit")
+    {
+        const bool single = std::is_same<T, float>::value;
+        const T top = single ? T(88.72) : T(709.782);
+        const T top2 = single ? T(127.99) : T(1023.99);
+        const T top10 = single ? T(38.53) : T(308.254);
+        CHECK(first(xsimd::exp(B(top))) == doctest::Approx(std::exp(top)));
+        CHECK(first(xsimd::expm1(B(top))) == doctest::Approx(std::expm1(top)));
+        CHECK(first(xsimd::exp2(B(top2))) == doctest::Approx(std::exp2(top2)));
+        CHECK(first(xsimd::exp10(B(top10))) == doctest::Approx(std::pow(T(10), top10)));
+        for (T v : { top + T(0.01), top2 + T(100) })
+        {
+            INFO("overflowing " << v);
+            CHECK(first(xsimd::exp(B(v))) == inf);
+            CHECK(first(xsimd::expm1(B(v))) == inf);
+        }
+        CHECK(first(xsimd::exp2(B(top2 + T(0.02)))) == inf);
+        CHECK(first(xsimd::exp10(B(top10 + T(0.01)))) == inf);
+        // the scale factor used to have a negative exponent field here
+        CHECK(first(xsimd::exp10(B(-T(single ? 37.95 : 308.12)))) >= T(0));
+    }
+}
+#endif
 #endif
