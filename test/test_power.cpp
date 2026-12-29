@@ -183,6 +183,29 @@ struct power_test
                 CHECK_BATCH_EQ(ref, out);
             }
         }
+        // cbrt over every normal exponent, both signs
+        {
+            using limits = std::numeric_limits<value_type>;
+            vector_type input;
+            for (int e = limits::min_exponent - 1; e < limits::max_exponent; ++e)
+            {
+                input.push_back(std::ldexp(value_type(1.25), e));
+                input.push_back(-std::ldexp(value_type(1.25), e));
+            }
+            input.resize((input.size() + size - 1) / size * size, value_type(1));
+            vector_type ratio(size);
+            for (size_t i = 0; i < input.size(); i += size)
+            {
+                batch_type in, out, ref, one(value_type(1));
+                detail::load_batch(in, input, i);
+                for (size_t j = 0; j < size; ++j)
+                    ratio[j] = std::cbrt(input[i + j]);
+                detail::load_batch(ref, ratio, 0);
+                out = cbrt(in) / ref;
+                INFO("cbrt exponent range");
+                CHECK_BATCH_EQ(one, out);
+            }
+        }
     }
 };
 
