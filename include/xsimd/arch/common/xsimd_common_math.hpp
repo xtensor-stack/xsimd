@@ -1050,10 +1050,125 @@ namespace xsimd
         }
 
         // fmod
+        namespace detail
+        {
+            // GCC fuses a product into a later addition, across statements, where
+            // the target has FMA; the error terms need the product as rounded
+            template <class B>
+            XSIMD_INLINE void hide_product(B& p) noexcept
+            {
+#if XSIMD_WITH_INLINE_ASM && defined(__FP_FAST_FMA)
+                __asm__ volatile("" : "+m"(p));
+#else
+                (void)p;
+#endif
+            }
+
+            // fnma only computes x - q * y exactly where the instruction exists
+            template <class A>
+            constexpr bool has_fused_fma = std::is_base_of_v<fma3<sse4_2>, A>
+                || std::is_base_of_v<fma3<avx>, A>
+                || std::is_base_of_v<fma3<avx2>, A>
+                || std::is_base_of_v<fma3<avx2_128>, A>
+                || std::is_base_of_v<fma4, A>
+                || std::is_base_of_v<avx512f, A>;
+
+            // x - q * y for q = trunc(x / y): exact while q is an exact integer
+            template <class A, class T>
+            XSIMD_INLINE batch<T, A> fmod_residual(batch<T, A> const& x, batch<T, A> const& q, batch<T, A> const& y) noexcept
+            {
+                using batch_type = batch<T, A>;
+                if constexpr (has_fused_fma<A>)
+                {
+                    return fnma(q, y, x);
+                }
+                else
+                {
+                    // Dekker: split by masking, so that contraction cannot break it
+                    using U = as_unsigned_integer_t<T>;
+                    const batch_type mask = ::xsimd::bit_cast<batch_type>(batch<U, A>(std::is_same_v<T, float> ? U(0xfffff000u) : U(0xfffffffff8000000ull)));
+                    const batch_type qh = q & mask, ql = q - qh;
+                    const batch_type yh = y & mask, yl = y - yh;
+                    batch_type p = q * y;
+                    reassociation_barrier(p, "fmod product");
+                    hide_product(p);
+                    batch_type e = qh * yh - p;
+                    reassociation_barrier(e, "fmod product error");
+                    e = ((e + qh * yl) + ql * yh) + ql * yl;
+                    batch_type r = x - p;
+                    reassociation_barrier(r, "fmod residual");
+                    return r - e;
+                }
+            }
+
+            // Past 2^mantissa the quotient is no longer an exact integer, and
+            // infinities, NaNs and zero divisors are left to libm
+            template <class A, class T>
+            XSIMD_INLINE batch_bool<T, A> fmod_is_exact(batch<T, A> const& x, batch<T, A> const& q, batch<T, A> const& y) noexcept
+            {
+                using batch_type = batch<T, A>;
+                constexpr bool single = std::is_same_v<T, float>;
+                const batch_type ay = abs(y);
+                auto exact = abs(q) < batch_type(single ? T(0x1p23) : T(0x1p52))
+                    && ay <= batch_type(std::numeric_limits<T>::max());
+                if constexpr (!has_fused_fma<A>)
+                {
+                    // the error term of q * y must neither underflow nor overflow
+                    exact = exact && ay >= batch_type(single ? T(0x1p-90) : T(0x1p-900))
+                        && abs(x) <= batch_type(std::numeric_limits<T>::max() / 2);
+                }
+                return exact;
+            }
+
+            template <class A, class T, class F>
+            XSIMD_INLINE batch<T, A> fmod_fallback(batch<T, A> const& r, batch_bool<T, A> const& exact,
+                                                   batch<T, A> const& x, batch<T, A> const& y, F scalar) noexcept
+            {
+                constexpr std::size_t size = batch<T, A>::size;
+                alignas(A::alignment()) T xs[size], ys[size], res[size];
+                x.store_aligned(xs);
+                y.store_aligned(ys);
+                r.store_aligned(res);
+                const uint64_t ok = exact.mask();
+                for (std::size_t i = 0; i < size; ++i)
+                {
+                    if (!(ok >> i & 1))
+                    {
+                        res[i] = scalar(xs[i], ys[i]);
+                    }
+                }
+                return batch<T, A>::load_aligned(res);
+            }
+        }
+
         template <class A, class T>
         XSIMD_INLINE batch<T, A> fmod(batch<T, A> const& self, batch<T, A> const& other, requires_arch<common>) noexcept
         {
-            return fnma(trunc(self / other), other, self);
+            using batch_type = batch<T, A>;
+            if constexpr (std::is_floating_point_v<T>)
+            {
+                const batch_type q = trunc(self / other);
+                const auto exact = detail::fmod_is_exact(self, q, other);
+                batch_type r = detail::fmod_residual(self, q, other);
+                // x / y may round up to the next integer, leaving r of the wrong sign
+                const auto over = (r != batch_type(0.)) && ((r < batch_type(0.)) != (self < batch_type(0.)));
+                r = select(over, r + copysign(other, self), r);
+#if defined(__FAST_MATH__) || XSIMD_REASSOCIATIVE_MATH
+                // an approximated division may also round down
+                r = select(abs(r) >= abs(other), r - copysign(other, self), r);
+#endif
+                r = copysign(r, self);
+                if (!all(exact))
+                {
+                    r = detail::fmod_fallback(r, exact, self, other, [](T x, T y) noexcept
+                                              { return std::fmod(x, y); });
+                }
+                return r;
+            }
+            else
+            {
+                return fnma(trunc(self / other), other, self);
+            }
         }
 
         // frexp
@@ -2201,19 +2316,25 @@ namespace xsimd
         }
 
         // remainder
-        template <class A>
-        XSIMD_INLINE batch<float, A> remainder(batch<float, A> const& self, batch<float, A> const& other, requires_arch<common>) noexcept
+        template <class A, class T, std::enable_if_t<std::is_floating_point_v<T>, int> = 0>
+        XSIMD_INLINE batch<T, A> remainder(batch<T, A> const& self, batch<T, A> const& other, requires_arch<common>) noexcept
         {
-            batch<float, A> q = nearbyint(self / other);
-            detail::reassociation_barrier(q, "prevent pulling multiply back through rounded quotient");
-            return fnma(q, other, self);
-        }
-        template <class A>
-        XSIMD_INLINE batch<double, A> remainder(batch<double, A> const& self, batch<double, A> const& other, requires_arch<common>) noexcept
-        {
-            batch<double, A> q = nearbyint(self / other);
-            detail::reassociation_barrier(q, "prevent pulling multiply back through rounded quotient");
-            return fnma(q, other, self);
+            using batch_type = batch<T, A>;
+            const batch_type q = nearbyint(self / other);
+            const batch_type ay = abs(other);
+            const auto exact = detail::fmod_is_exact(self, q, other);
+            batch_type r = detail::fmod_residual(self, q, other);
+            // x / y may round across a half, leaving r on the far side; an exact
+            // half is representable, so ties already went to the even quotient
+            r = select(abs(r) + abs(r) > ay, r - copysign(other, r), r);
+            // a zero remainder takes the sign of x
+            r = select(r == batch_type(0.), self & batch_type(-0.), r);
+            if (!all(exact))
+            {
+                r = detail::fmod_fallback(r, exact, self, other, [](T x, T y) noexcept
+                                          { return std::remainder(x, y); });
+            }
+            return r;
         }
         template <class A, class T, class = std::enable_if_t<std::is_integral_v<T>>>
         XSIMD_INLINE batch<T, A> remainder(batch<T, A> const& self, batch<T, A> const& other, requires_arch<common>) noexcept
