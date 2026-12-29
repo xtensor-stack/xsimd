@@ -1450,6 +1450,29 @@ namespace xsimd
             return detail::lgamma_impl<batch<T, A>>::compute(self);
         }
 
+        namespace detail
+        {
+            // Integer steps of the double logarithms. AVX2 and SSE have neither a
+            // 64-bit arithmetic shift nor a 64-bit integer to double conversion.
+
+            // Right shift filling with zeros: only negative arguments, whose result
+            // is replaced by NaN, have the sign bit set.
+            template <int N, class A>
+            XSIMD_INLINE batch<int64_t, A> shift_right_zero(batch<int64_t, A> const& x) noexcept
+            {
+                return ::xsimd::bitwise_cast<int64_t>(::xsimd::bitwise_cast<uint64_t>(x) >> N);
+            }
+
+            // to_float(k) for |k| < 2^51: k added to the bits of 2^52 + 2^51 is
+            // the double 2^52 + 2^51 + k.
+            template <class A>
+            XSIMD_INLINE batch<double, A> small_to_float(batch<int64_t, A> const& k) noexcept
+            {
+                const batch<double, A> magic(6755399441055744.);
+                return ::xsimd::bitwise_cast<double>(k + ::xsimd::bitwise_cast<int64_t>(magic)) - magic;
+            }
+        }
+
         // log
         /* origin: boost/simd/arch/common/simd/function/log.hpp */
         /*
@@ -1509,7 +1532,7 @@ namespace xsimd
             using i_type = batch<int_type, A>;
 
             batch_type x = self;
-            i_type hx = ::xsimd::bitwise_cast<int_type>(x) >> 32;
+            i_type hx = detail::shift_right_zero<32>(::xsimd::bitwise_cast<int_type>(x));
             i_type k(0);
             auto isnez = (self != batch_type(0.));
 #ifndef XSIMD_NO_DENORMALS
@@ -1521,8 +1544,8 @@ namespace xsimd
             }
 #endif
             hx += 0x3ff00000 - 0x3fe6a09e;
-            k += (hx >> 20) - 0x3ff;
-            batch_type dk = to_float(k);
+            k += detail::shift_right_zero<20>(hx) - 0x3ff;
+            batch_type dk = detail::small_to_float(k);
             detail::reassociation_barrier(dk, "keep compensated k conversion before split log(2) scaling");
             hx = (hx & i_type(0x000fffff)) + 0x3fe6a09e;
             x = ::xsimd::bitwise_cast<double>(hx << 32 | (i_type(0xffffffff) & ::xsimd::bitwise_cast<int_type>(x)));
@@ -1600,7 +1623,7 @@ namespace xsimd
             using int_type = as_integer_t<double>;
             using i_type = batch<int_type, A>;
             batch_type x = self;
-            i_type hx = ::xsimd::bitwise_cast<int_type>(x) >> 32;
+            i_type hx = detail::shift_right_zero<32>(::xsimd::bitwise_cast<int_type>(x));
             i_type k(0);
             auto isnez = (self != batch_type(0.));
 #ifndef XSIMD_NO_DENORMALS
@@ -1612,7 +1635,7 @@ namespace xsimd
             }
 #endif
             hx += 0x3ff00000 - 0x3fe6a09e;
-            k += (hx >> 20) - 0x3ff;
+            k += detail::shift_right_zero<20>(hx) - 0x3ff;
             hx = (hx & i_type(0x000fffff)) + 0x3fe6a09e;
             x = ::xsimd::bitwise_cast<double>(hx << 32 | (i_type(0xffffffff) & ::xsimd::bitwise_cast<int_type>(x)));
             batch_type f = --x;
@@ -1628,7 +1651,7 @@ namespace xsimd
             batch_type lo = fma(s, hfsq + R, f - hi - hfsq);
             batch_type val_hi = hi * constants::invlog_2hi<batch_type>();
             batch_type val_lo = fma(lo + hi, constants::invlog_2lo<batch_type>(), lo * constants::invlog_2hi<batch_type>());
-            batch_type dk = to_float(k);
+            batch_type dk = detail::small_to_float(k);
             detail::reassociation_barrier(dk, "Kahan compensated log2 summation");
             batch_type w1 = dk + val_hi;
             detail::reassociation_barrier(w1, "Kahan compensated log2 summation");
@@ -1742,7 +1765,7 @@ namespace xsimd
             using int_type = as_integer_t<double>;
             using i_type = batch<int_type, A>;
             batch_type x = self;
-            i_type hx = ::xsimd::bitwise_cast<int_type>(x) >> 32;
+            i_type hx = detail::shift_right_zero<32>(::xsimd::bitwise_cast<int_type>(x));
             i_type k(0);
             auto isnez = (self != batch_type(0.));
 #ifndef XSIMD_NO_DENORMALS
@@ -1754,8 +1777,8 @@ namespace xsimd
             }
 #endif
             hx += 0x3ff00000 - 0x3fe6a09e;
-            k += (hx >> 20) - 0x3ff;
-            batch_type dk = to_float(k);
+            k += detail::shift_right_zero<20>(hx) - 0x3ff;
+            batch_type dk = detail::small_to_float(k);
             detail::reassociation_barrier(dk, "prevent distributing multiplies through compensated exponent conversion");
             hx = (hx & i_type(0x000fffff)) + 0x3fe6a09e;
             x = ::xsimd::bitwise_cast<double>(hx << 32 | (i_type(0xffffffff) & ::xsimd::bitwise_cast<int_type>(x)));
@@ -1842,9 +1865,9 @@ namespace xsimd
             using i_type = batch<int_type, A>;
             const batch_type uf = self + batch_type(1.);
             auto isnez = (uf != batch_type(0.));
-            i_type hu = ::xsimd::bitwise_cast<int_type>(uf) >> 32;
+            i_type hu = detail::shift_right_zero<32>(::xsimd::bitwise_cast<int_type>(uf));
             hu += 0x3ff00000 - 0x3fe6a09e;
-            i_type k = (hu >> 20) - 0x3ff;
+            i_type k = detail::shift_right_zero<20>(hu) - 0x3ff;
             /* correction term ~ log(1+x)-log(u), avoid underflow in c/u */
             batch_type c = select(batch_bool_cast<double>(k >= i_type(2)), batch_type(1.) - (uf - self), self - (uf - batch_type(1.))) / uf;
             hu = (hu & i_type(0x000fffff)) + 0x3fe6a09e;
@@ -1857,7 +1880,7 @@ namespace xsimd
             batch_type t1 = w * detail::horner<batch_type, 0x3fd999999997fa04ll, 0x3fcc71c51d8e78afll, 0x3fc39a09d078c69fll>(w);
             batch_type t2 = z * detail::horner<batch_type, 0x3fe5555555555593ll, 0x3fd2492494229359ll, 0x3fc7466496cb03dell, 0x3fc2f112df3e5244ll>(w);
             batch_type R = t2 + t1;
-            batch_type dk = to_float(k);
+            batch_type dk = detail::small_to_float(k);
             detail::reassociation_barrier(dk, "prevent distributing multiplies through compensated exponent conversion");
             batch_type r = fma(dk, constants::log_2hi<batch_type>(), fma(s, hfsq + R, dk * constants::log_2lo<batch_type>() + c) - hfsq + f);
 #ifdef __FAST_MATH__
