@@ -1493,7 +1493,15 @@ namespace xsimd
         template <class A>
         XSIMD_INLINE batch<double, A> rsqrt(batch<double, A> const& val, requires_arch<avx>) noexcept
         {
-            return _mm256_cvtps_pd(_mm_rsqrt_ps(_mm256_cvtpd_ps(val)));
+            __m256d estimate = _mm256_cvtps_pd(_mm_rsqrt_ps(_mm256_cvtpd_ps(val)));
+            // the estimate is only meaningful where val is a normal float
+            __m256d mag = _mm256_andnot_pd(_mm256_set1_pd(-0.), val);
+            __m256d outside = _mm256_or_pd(_mm256_cmp_pd(mag, _mm256_set1_pd(std::numeric_limits<float>::min()), _CMP_LT_OQ),
+                                           _mm256_cmp_pd(mag, _mm256_set1_pd(std::numeric_limits<float>::max()), _CMP_GT_OQ));
+            if (_mm256_testz_pd(outside, outside))
+                return estimate;
+            __m256d exact = _mm256_div_pd(_mm256_set1_pd(1.), _mm256_sqrt_pd(val));
+            return _mm256_blendv_pd(estimate, exact, outside);
         }
 
         // sadd
