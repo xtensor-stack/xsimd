@@ -1083,6 +1083,57 @@ namespace xsimd
         }
         // load batch_bool
 
+        namespace detail
+        {
+            template <class T>
+            XSIMD_INLINE __m128i load_bool_sse2(bool const* mem) noexcept
+            {
+                // Read only the number of bools represented by this batch.
+                __m128i packed;
+                if constexpr (sizeof(T) == 2)
+                {
+                    packed = _mm_loadl_epi64(reinterpret_cast<__m128i const*>(mem));
+                }
+                else if constexpr (sizeof(T) == 4)
+                {
+                    uint32_t tmp;
+                    std::memcpy(&tmp, mem, sizeof(tmp));
+                    packed = _mm_cvtsi32_si128(tmp);
+                }
+                else
+                {
+                    uint16_t tmp;
+                    std::memcpy(&tmp, mem, sizeof(tmp));
+                    packed = _mm_cvtsi32_si128(tmp);
+                }
+                auto mask = _mm_cmpgt_epi8(packed, _mm_setzero_si128());
+                mask = _mm_unpacklo_epi8(mask, mask);
+                if constexpr (sizeof(T) >= 4)
+                    mask = _mm_unpacklo_epi16(mask, mask);
+                if constexpr (sizeof(T) == 8)
+                    mask = _mm_unpacklo_epi32(mask, mask);
+                return mask;
+            }
+        }
+
+        template <class A, class T, class = std::enable_if_t<std::is_integral_v<T> && (sizeof(T) > 1)>>
+        XSIMD_INLINE batch_bool<T, A> load_unaligned(bool const* mem, batch_bool<T, A>, requires_arch<sse2>) noexcept
+        {
+            return { detail::load_bool_sse2<T>(mem) };
+        }
+
+        template <class A>
+        XSIMD_INLINE batch_bool<float, A> load_unaligned(bool const* mem, batch_bool<float, A>, requires_arch<sse2>) noexcept
+        {
+            return { _mm_castsi128_ps(detail::load_bool_sse2<float>(mem)) };
+        }
+
+        template <class A>
+        XSIMD_INLINE batch_bool<double, A> load_unaligned(bool const* mem, batch_bool<double, A>, requires_arch<sse2>) noexcept
+        {
+            return { _mm_castsi128_pd(detail::load_bool_sse2<double>(mem)) };
+        }
+
         template <class A>
         XSIMD_INLINE batch_bool<char, A> load_unaligned(bool const* mem, batch_bool<char, A>, requires_arch<sse2>) noexcept
         {
