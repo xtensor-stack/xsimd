@@ -181,3 +181,33 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
 #endif
+
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
+{
+    using T = typename B::value_type;
+    const T inf = std::numeric_limits<T>::infinity();
+    const auto first = [](B const& b)
+    {
+        std::array<T, B::size> out;
+        b.store_unaligned(out.data());
+        return out[0];
+    };
+
+    SUBCASE("rsqrt outside the float range")
+    {
+        if (sizeof(T) == sizeof(double))
+        {
+            for (double d : { 1e39, 1e300, 1e-39, 1e-300, 1e-310 })
+            {
+                INFO("rsqrt(" << d << ")");
+                const T v = static_cast<T>(d);
+                CHECK(first(xsimd::rsqrt(B(v))) == doctest::Approx(T(1) / std::sqrt(v)).epsilon(1e-3));
+            }
+            CHECK(first(xsimd::rsqrt(B(T(0)))) == inf);
+            CHECK(first(xsimd::rsqrt(B(inf))) == T(0));
+            CHECK(std::isnan(first(xsimd::rsqrt(B(-static_cast<T>(1e-300))))));
+        }
+    }
+}
+#endif
