@@ -180,7 +180,6 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
-#endif
 
 #ifndef __FAST_MATH__
 TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
@@ -196,11 +195,15 @@ TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
 
     SUBCASE("erf and erfc accuracy")
     {
+        // armv7 NEON flushes subnormals to zero
+        const bool flushes = XSIMD_WITH_NEON && !XSIMD_WITH_NEON64 && sizeof(T) == sizeof(float);
         for (double d : { -3., -0.5, 1e-10, 0.3, 0.7, 1., 1.5, 3., 5.5, 9.3, 20., 26.7 })
         {
             const T v = static_cast<T>(d);
             const T e = static_cast<T>(std::erf(static_cast<long double>(v)));
             const T c = static_cast<T>(std::erfc(static_cast<long double>(v)));
+            if (flushes && c != T(0) && c < std::numeric_limits<T>::min())
+                continue;
             const auto ulp = [inf](T ref)
             { return std::nextafter(std::fabs(ref), inf) - std::fabs(ref); };
             INFO("erf and erfc of " << v);
@@ -209,4 +212,5 @@ TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
         }
     }
 }
+#endif
 #endif

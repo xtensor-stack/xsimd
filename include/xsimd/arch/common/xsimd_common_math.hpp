@@ -548,7 +548,6 @@ namespace xsimd
                     return fma(v, e, v) / x;
                 }
             };
-
         }
         /* origin: boost/simd/arch/common/simd/function/erf.hpp */
         /*
