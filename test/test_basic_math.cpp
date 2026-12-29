@@ -180,28 +180,32 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
-#endif
 
 #ifndef __FAST_MATH__
 TEST_CASE_TEMPLATE("[complex edge cases]", B, BATCH_COMPLEX_TYPES)
 {
     using C = typename B::value_type;
     using T = typename C::value_type;
-    using L = std::complex<long double>;
-    const T big = std::numeric_limits<T>::max() / T(8);
-    const T tiny = std::numeric_limits<T>::min() * T(8);
-    const auto check = [](B const& got, L ref)
+    // expected values are spelled out: std::complex<long double> is not accurate everywhere
+    const auto check = [](B const& got, C const& ref)
     {
-        const C r(static_cast<T>(ref.real()), static_cast<T>(ref.imag()));
-        CHECK(std::abs(got.get(0) - r) <= T(8) * std::numeric_limits<T>::epsilon() * std::abs(r));
+        CHECK(std::abs(got.get(0) - ref) <= T(8) * std::numeric_limits<T>::epsilon() * std::abs(ref));
     };
 
     SUBCASE("log next to the unit circle")
     {
-        for (C z : { C(T(0.999992), T(-4.6e-8)), C(T(1), T(1e-4)), C(T(-1e-4), T(1)) })
+        const struct
         {
-            INFO("z = " << z);
-            check(xsimd::log(B(z)), std::log(L(z)));
+            C z, log;
+        } cases[] = {
+            { C(T(1 - 0x1p-17), T(-0x1p-24)), C(T(-7.6294236334521034e-6), T(-5.9605099526210914e-8)) },
+            { C(T(1), T(0x1p-13)), C(T(7.4505805414126774e-9), T(0.0001220703118936702)) },
+            { C(T(-0x1p-13), T(1)), C(T(7.4505805414126774e-9), T(1.5709183971067903)) },
+        };
+        for (auto const& c : cases)
+        {
+            INFO("z = " << c.z);
+            check(xsimd::log(B(c.z)), c.log);
         }
     }
 
@@ -209,12 +213,13 @@ TEST_CASE_TEMPLATE("[complex edge cases]", B, BATCH_COMPLEX_TYPES)
     {
         const C x(T(-13.8902), T(-7.69764));
         // |x| ^ re(y) overflows, but exp(-im(y) arg(x)) brings it back in range
-        const bool single = std::is_same<T, float>::value;
+        const bool single = sizeof(T) == sizeof(float);
         const C y(single ? T(40) : T(300), single ? T(-20) : T(-100));
         const T got = std::abs(xsimd::pow(B(x), B(y)).get(0));
-        const T ref = static_cast<T>(std::abs(std::pow(L(x), L(y))));
+        const T ref = static_cast<T>(single ? 1.3884395803125266e+25 : 6.2971126545919809e+245);
         CHECK(std::isfinite(got));
         CHECK(std::abs(got - ref) <= T(1e-3) * ref);
     }
 }
+#endif
 #endif
