@@ -180,4 +180,35 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
+
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[complex edge cases]", B, BATCH_COMPLEX_TYPES)
+{
+    using C = typename B::value_type;
+    using T = typename C::value_type;
+    // expected values are spelled out: std::complex<long double> is not accurate everywhere
+    const auto check = [](B const& got, C const& ref)
+    {
+        CHECK(std::abs(got.get(0) - ref) <= T(8) * std::numeric_limits<T>::epsilon() * std::abs(ref));
+    };
+
+    SUBCASE("division far from 1")
+    {
+        const T big = std::numeric_limits<T>::max() / T(8);
+        const T tiny = std::numeric_limits<T>::min() * T(8);
+        for (T s : { big, tiny, T(1) })
+            for (T t : { s, T(1) })
+            {
+                // (3 - i) t / ((2 + 5 i) s) = (1 - 17 i) / 29 * t / s
+                const T k = t / s;
+                if (k > std::numeric_limits<T>::min() * T(64) && k < std::numeric_limits<T>::max() / T(2))
+                {
+                    const C x(T(3) * t, T(-1) * t), y(T(2) * s, T(5) * s);
+                    INFO(x << " / " << y);
+                    check(B(x) / B(y), C(T(1) / T(29) * k, T(-17) / T(29) * k));
+                }
+            }
+    }
+}
+#endif
 #endif

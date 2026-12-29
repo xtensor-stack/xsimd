@@ -1759,6 +1759,39 @@ namespace xsimd
         real_batch e = c * c + d * d;
         m_real = (c * a + d * b) / e;
         m_imag = (c * b - d * a) / e;
+
+        // the squares and products overflow or underflow far from 1: hand
+        // those lanes to std::complex, which scales
+        const real_batch lo(sizeof(T) == sizeof(float) ? T(0x1p-60f) : T(0x1p-500));
+        const real_batch hi(sizeof(T) == sizeof(float) ? T(0x1p60f) : T(0x1p500));
+        // an overflowing product shows up as a huge or non-finite quotient
+        const real_batch size = abs(m_real) + abs(m_imag);
+        auto safe = (min(e, size) >= lo) && (max(e, size) <= hi);
+        if (!all(safe))
+        {
+            // 0 / y is common and already right
+            safe = safe || ((e >= lo) && (e <= hi) && (a == real_batch(T(0))) && (b == real_batch(T(0))));
+            alignas(A::alignment()) T in[4][real_batch::size];
+            alignas(A::alignment()) T out[2][real_batch::size];
+            a.store_aligned(in[0]);
+            b.store_aligned(in[1]);
+            c.store_aligned(in[2]);
+            d.store_aligned(in[3]);
+            m_real.store_aligned(out[0]);
+            m_imag.store_aligned(out[1]);
+            const uint64_t mask = safe.mask();
+            for (std::size_t i = 0; i < real_batch::size; ++i)
+            {
+                if (!(mask & (uint64_t(1) << i)))
+                {
+                    const std::complex<T> q = std::complex<T>(in[0][i], in[1][i]) / std::complex<T>(in[2][i], in[3][i]);
+                    out[0][i] = q.real();
+                    out[1][i] = q.imag();
+                }
+            }
+            m_real = real_batch::load_aligned(out[0]);
+            m_imag = real_batch::load_aligned(out[1]);
+        }
         return *this;
     }
 
