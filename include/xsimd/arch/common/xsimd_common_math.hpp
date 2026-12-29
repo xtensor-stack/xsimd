@@ -1548,7 +1548,17 @@ namespace xsimd
         template <class A, class T>
         XSIMD_INLINE batch<std::complex<T>, A> log(const batch<std::complex<T>, A>& z, requires_arch<common>) noexcept
         {
-            return batch<std::complex<T>, A>(log(abs(z)), atan2(z.imag(), z.real()));
+            using real_batch = typename batch<std::complex<T>, A>::real_batch;
+            const real_batch ax = abs(z.real());
+            const real_batch ay = abs(z.imag());
+            const real_batch m = max(ax, ay);
+            const real_batch n = min(ax, ay);
+            real_batch r = log(abs(z));
+            // log(|z|) cancels near the unit circle: use |z|^2 - 1, in which m - 1 is exact
+            const auto near_one = (m >= real_batch(T(0.5))) && (m <= real_batch(T(1.5)));
+            if (any(near_one))
+                r = select(near_one, real_batch(T(0.5)) * log1p(fma(m - real_batch(T(1)), m + real_batch(T(1)), n * n)), r);
+            return batch<std::complex<T>, A>(r, atan2(z.imag(), z.real()));
         }
 
         // log2
@@ -2075,6 +2085,10 @@ namespace xsimd
             auto cond = (y == ze);
             r = select(cond, r, r * exp(-y * arga));
             theta = select(cond, theta, theta + y * log(absa));
+            // one factor may overflow or underflow while the product does not
+            const auto extreme = !cond && !((r > ze) && (r <= real_batch(std::numeric_limits<T>::max())));
+            if (any(extreme))
+                r = select(extreme, exp(x * log(absa) - y * arga), r);
             auto sincosTheta = xsimd::sincos(theta);
             return select(absa == ze, cplx_batch(ze), cplx_batch(r * sincosTheta.second, r * sincosTheta.first));
         }

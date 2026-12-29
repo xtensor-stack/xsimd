@@ -181,3 +181,40 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
 #endif
+
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[complex edge cases]", B, BATCH_COMPLEX_TYPES)
+{
+    using C = typename B::value_type;
+    using T = typename C::value_type;
+    using L = std::complex<long double>;
+    const T big = std::numeric_limits<T>::max() / T(8);
+    const T tiny = std::numeric_limits<T>::min() * T(8);
+    const auto check = [](B const& got, L ref)
+    {
+        const C r(static_cast<T>(ref.real()), static_cast<T>(ref.imag()));
+        CHECK(std::abs(got.get(0) - r) <= T(8) * std::numeric_limits<T>::epsilon() * std::abs(r));
+    };
+
+    SUBCASE("log next to the unit circle")
+    {
+        for (C z : { C(T(0.999992), T(-4.6e-8)), C(T(1), T(1e-4)), C(T(-1e-4), T(1)) })
+        {
+            INFO("z = " << z);
+            check(xsimd::log(B(z)), std::log(L(z)));
+        }
+    }
+
+    SUBCASE("pow with an overflowing factor")
+    {
+        const C x(T(-13.8902), T(-7.69764));
+        // |x| ^ re(y) overflows, but exp(-im(y) arg(x)) brings it back in range
+        const bool single = std::is_same<T, float>::value;
+        const C y(single ? T(40) : T(300), single ? T(-20) : T(-100));
+        const T got = std::abs(xsimd::pow(B(x), B(y)).get(0));
+        const T ref = static_cast<T>(std::abs(std::pow(L(x), L(y))));
+        CHECK(std::isfinite(got));
+        CHECK(std::abs(got - ref) <= T(1e-3) * ref);
+    }
+}
+#endif
