@@ -881,6 +881,17 @@ namespace xsimd
                 }
             };
 
+            // 2^k for integral k in double precision, as ldexp(1, to_int(k)) but
+            // without the double to int64 conversion most ISAs lack: adding
+            // 2^52 + 2^51 + 1023 leaves k + 1023 in the low mantissa bits, which
+            // the shift moves into the exponent field.
+            template <class A>
+            XSIMD_INLINE batch<double, A> pow2_integral(batch<double, A> const& k) noexcept
+            {
+                const auto biased = k + batch<double, A>(6755399441055744. + 1023.);
+                return ::xsimd::bitwise_cast<double>(::xsimd::bitwise_cast<int64_t>(biased) << 52);
+            }
+
             template <exp_reduction_tag Tag, class A>
             XSIMD_INLINE batch<float, A> exp(batch<float, A> const& self) noexcept
             {
@@ -905,7 +916,7 @@ namespace xsimd
                 batch_type k = reducer_t::reduce(self, hi, lo, x);
                 batch_type c = reducer_t::approx(x);
                 c = reducer_t::finalize(x, c, hi, lo);
-                c = select(self <= reducer_t::minlog(), batch_type(0.), ldexp(c, to_int(k)));
+                c = select(self <= reducer_t::minlog(), batch_type(0.), c * pow2_integral(k));
 #ifndef __FAST_MATH__
                 c = select(self >= reducer_t::maxlog(), constants::infinity<batch_type>(), c);
 #endif
@@ -1000,13 +1011,11 @@ namespace xsimd
                 batch_type e = hxs * ((r - t) / (batch_type(6) - x * t));
                 batch_type c = (hi - x) - lo;
                 e = (x * (e - c) - c) - hxs;
-                using i_type = as_integer_t<batch_type>;
-                i_type ik = to_int(k);
-                batch_type two2mk = ::xsimd::bitwise_cast<double>((constants::maxexponent<batch_type>() - ik) << constants::nmb<batch_type>());
+                batch_type two2mk = pow2_integral(-k);
                 batch_type ct1 = batch_type(1.) - two2mk - (e - x);
                 batch_type ct2 = ++(x - (e + two2mk));
                 batch_type y = select(k < batch_type(20.), ct1, ct2);
-                return ldexp(y, ik);
+                return y * pow2_integral(k);
             }
 
         }
