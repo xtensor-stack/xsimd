@@ -194,13 +194,11 @@ TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
 
     SUBCASE("fmod and remainder are exact")
     {
-        const bool single = std::is_same<T, float>::value;
+        const bool single = sizeof(T) == sizeof(float);
         const T big = single ? T(1e8) : T(1e17);
         const T max = std::numeric_limits<T>::max();
         const T tiny = std::numeric_limits<T>::denorm_min();
-        const std::array<std::array<T, 2>, 14> cases { { { big, T(3) }, { -big, T(3) }, { T(1), T(0.1) }, { T(-1), T(0.1) }, { T(-6), T(3) },
-                                                         { T(2.5), T(1) }, { T(3.5), T(-1) }, { max, T(3) }, { max, max * T(0.75) }, { T(1), max },
-                                                         { tiny * T(7), tiny * T(2) }, { T(1), tiny * T(3) }, { T(5), inf }, { T(1e5), T(7.3) } } };
+        const std::array<std::array<T, 2>, 14> cases { { { big, T(3) }, { -big, T(3) }, { T(1), T(0.1) }, { T(-1), T(0.1) }, { T(-6), T(3) }, { T(2.5), T(1) }, { T(3.5), T(-1) }, { max, T(3) }, { max, max * T(0.75) }, { T(1), max }, { tiny * T(7), tiny * T(2) }, { T(1), tiny * T(3) }, { T(5), inf }, { T(1e5), T(7.3) } } };
         for (auto const& c : cases)
         {
             INFO("x " << c[0] << " y " << c[1]);

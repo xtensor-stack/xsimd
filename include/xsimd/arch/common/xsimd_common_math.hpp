@@ -1052,15 +1052,26 @@ namespace xsimd
         // fmod
         namespace detail
         {
+            // GCC fuses a product into a later addition, across statements, where
+            // the target has FMA; the error terms need the product as rounded
+            template <class B>
+            XSIMD_INLINE void hide_product(B& p) noexcept
+            {
+#if XSIMD_WITH_INLINE_ASM && defined(__FP_FAST_FMA)
+                __asm__ volatile("" : "+m"(p));
+#else
+                (void)p;
+#endif
+            }
+
             // fnma only computes x - q * y exactly where the instruction exists
             template <class A>
-            constexpr bool has_fused_fma = std::is_base_of<fma3<sse4_2>, A>::value
-                || std::is_base_of<fma3<avx>, A>::value
-                || std::is_base_of<fma3<avx2>, A>::value
-                || std::is_base_of<fma3<avx2_128>, A>::value
-                || std::is_base_of<fma4, A>::value
-                || std::is_base_of<avx512f, A>::value
-                || std::is_base_of<neon64, A>::value;
+            constexpr bool has_fused_fma = std::is_base_of_v<fma3<sse4_2>, A>
+                || std::is_base_of_v<fma3<avx>, A>
+                || std::is_base_of_v<fma3<avx2>, A>
+                || std::is_base_of_v<fma3<avx2_128>, A>
+                || std::is_base_of_v<fma4, A>
+                || std::is_base_of_v<avx512f, A>;
 
             // x - q * y for q = trunc(x / y): exact while q is an exact integer
             template <class A, class T>
@@ -1080,6 +1091,7 @@ namespace xsimd
                     const batch_type yh = y & mask, yl = y - yh;
                     batch_type p = q * y;
                     reassociation_barrier(p, "fmod product");
+                    hide_product(p);
                     batch_type e = qh * yh - p;
                     reassociation_barrier(e, "fmod product error");
                     e = ((e + qh * yl) + ql * yh) + ql * yl;
@@ -1135,9 +1147,7 @@ namespace xsimd
             using batch_type = batch<T, A>;
             if constexpr (std::is_floating_point_v<T>)
             {
-                constexpr bool single = std::is_same_v<T, float>;
                 const batch_type q = trunc(self / other);
-                const batch_type ay = abs(other);
                 const auto exact = detail::fmod_is_exact(self, q, other);
                 batch_type r = detail::fmod_residual(self, q, other);
                 // x / y may round up to the next integer, leaving r of the wrong sign
@@ -1145,7 +1155,7 @@ namespace xsimd
                 r = select(over, r + copysign(other, self), r);
 #if defined(__FAST_MATH__) || XSIMD_REASSOCIATIVE_MATH
                 // an approximated division may also round down
-                r = select(abs(r) >= ay, r - copysign(other, self), r);
+                r = select(abs(r) >= abs(other), r - copysign(other, self), r);
 #endif
                 r = copysign(r, self);
                 if (!all(exact))
