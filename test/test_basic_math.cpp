@@ -180,4 +180,32 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
+{
+    using T = typename B::value_type;
+    const auto first = [](B const& b)
+    {
+        std::array<T, B::size> out;
+        b.store_unaligned(out.data());
+        return out[0];
+    };
+    const T inf = std::numeric_limits<T>::infinity();
+    const T nan = std::numeric_limits<T>::quiet_NaN();
+
+    SUBCASE("hypot does not overflow or underflow in between")
+    {
+        const T big = std::numeric_limits<T>::max() / T(8);
+        const T small = std::numeric_limits<T>::denorm_min() * T(8);
+        for (T unit : { big, small, T(1) })
+        {
+            INFO("unit " << unit);
+            CHECK(first(xsimd::hypot(B(unit * T(3)), B(unit * T(-4)))) == doctest::Approx(unit * T(5)));
+        }
+        CHECK(first(xsimd::hypot(B(inf), B(nan))) == inf);
+        CHECK(first(xsimd::hypot(B(nan), B(-inf))) == inf);
+        CHECK(std::isnan(first(xsimd::hypot(B(nan), B(T(1))))));
+    }
+}
+#endif
 #endif

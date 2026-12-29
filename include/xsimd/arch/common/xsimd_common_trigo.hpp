@@ -268,7 +268,7 @@ namespace xsimd
                 if (all(lthalf))
                     return z ^ bts;
             }
-            batch_type tmp = select(x > constants::oneosqrteps<batch_type>(), x, detail::average(x, hypot(batch_type(1.), x)));
+            batch_type tmp = select(x > constants::oneosqrteps<batch_type>(), x, detail::average(x, sqrt(batch_type(1.) + x * x)));
 #ifndef XSIMD_NO_NANS
             return select(isnan(self), constants::nan<batch_type>(), select(lthalf, z, log(tmp) + constants::log_2<batch_type>()) ^ bts);
 #else
@@ -281,7 +281,7 @@ namespace xsimd
             using batch_type = batch<double, A>;
             batch_type x = abs(self);
             auto test = x > constants::oneosqrteps<batch_type>();
-            batch_type z = select(test, x - batch_type(1.), x + x * x / (batch_type(1.) + hypot(batch_type(1.), x)));
+            batch_type z = select(test, x - batch_type(1.), x + x * x / (batch_type(1.) + sqrt(batch_type(1.) + x * x)));
 #ifndef XSIMD_NO_INFINITIES
             z = select(x == constants::infinity<batch_type>(), x, z);
 #endif
