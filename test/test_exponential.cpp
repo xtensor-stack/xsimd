@@ -188,5 +188,18 @@ TEST_CASE_TEMPLATE("[exponential]", B, BATCH_FLOAT_TYPES)
     {
         Test.test_log_functions();
     }
+
+    // integral arguments give exact powers of two over the whole normal range
+    SUBCASE("exp2 powers")
+    {
+        using value_type = typename B::value_type;
+        using limits = std::numeric_limits<value_type>;
+        for (int k = limits::min_exponent; k < limits::max_exponent - 1; ++k)
+        {
+            INFO("k = " << k);
+            const B res = xsimd::exp2(B(value_type(k)));
+            CHECK_BATCH_EQ(res, B(std::ldexp(value_type(1), k)));
+        }
+    }
 }
 #endif
