@@ -181,3 +181,36 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
 #endif
+
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
+{
+    using T = typename B::value_type;
+    const T inf = std::numeric_limits<T>::infinity();
+    const auto first = [](B const& b)
+    {
+        std::array<T, B::size> out;
+        b.store_unaligned(out.data());
+        return out[0];
+    };
+
+    SUBCASE("pow accuracy")
+    {
+        const bool single = sizeof(T) == sizeof(float);
+        const T denorm = std::numeric_limits<T>::denorm_min();
+        const T cases[][2] = {
+            { T(10), T(20) }, { T(1.0001), T(100000) }, { T(0.9949), T(single ? 12000 : 137655) },
+            { T(22.1749725), T(single ? -28.2944031 : -228.2944031) }, { T(-3), T(5) },
+            { denorm * T(1000), T(0.25) }, { T(2), T(single ? -140 : -1060) }, { T(1.5), T(single ? 200 : 1700) }
+        };
+        for (auto const& c : cases)
+        {
+            const T ref = static_cast<T>(std::pow(static_cast<long double>(c[0]), static_cast<long double>(c[1])));
+            INFO("pow(" << c[0] << ", " << c[1] << ")");
+            const T got = first(xsimd::pow(B(c[0]), B(c[1])));
+            const T ulp = std::nextafter(std::fabs(ref), inf) - std::fabs(ref);
+            CHECK(std::fabs(got - ref) <= T(8) * ulp);
+        }
+    }
+}
+#endif
