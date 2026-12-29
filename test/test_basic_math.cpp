@@ -201,15 +201,17 @@ TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
     {
         // the closest doubles, and floats, to some of the zeros
         const bool single = sizeof(T) == sizeof(float);
-        const double cases[][3] = {
-            { -0x1.3a7fc9600f86cp+1, -0x1.3a7fcap+1, 0 }, { -0x1.5fb410a1bd901p+1, -0x1.5fb41p+1, 0 }, { -0x1.9260dbc9e59afp+1, -0x1.9260dcp+1, 0 }
+        // { argument, lgamma of it }, for double and for float
+        const double cases[][4] = {
+            { -0x1.3a7fc9600f86cp+1, 5.6191923589500965e-17, -0x1.3a7fcap+1, -1.1287842529645816e-7 },
+            { -0x1.5fb410a1bd901p+1, 1.7335092440245009e-16, -0x1.5fb41p+1, -1.4418167987778364e-7 },
+            { -0x1.9260dbc9e59afp+1, 1.6978655906121084e-15, -0x1.9260dcp+1, -1.9605461541614247e-7 }
         };
         for (auto const& c : cases)
         {
-            const T v = static_cast<T>(c[single ? 1 : 0]);
-            const T ref = static_cast<T>(std::lgamma(static_cast<long double>(v)));
+            const T v = static_cast<T>(c[single ? 2 : 0]);
+            const T ref = static_cast<T>(c[single ? 3 : 1]);
             INFO("lgamma(" << v << ")");
-            // long double does not resolve the value at the closest doubles
             CHECK(std::fabs(first(xsimd::lgamma(B(v))) - ref) <= T(single ? 4 : 2048) * (std::nextafter(std::fabs(ref), inf) - std::fabs(ref)) + T(1e-18));
         }
     }
@@ -223,7 +225,8 @@ TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
         }
         // double lgamma of subnormals needs a subnormal double log, which is
         // accurate for float only
-        if (sizeof(T) == sizeof(float))
+        // (armv7 NEON flushes subnormals to zero)
+        if (sizeof(T) == sizeof(float) && !(XSIMD_WITH_NEON && !XSIMD_WITH_NEON64))
         {
             const T v = std::numeric_limits<T>::denorm_min() * T(1000);
             INFO("lgamma(" << v << ")");
