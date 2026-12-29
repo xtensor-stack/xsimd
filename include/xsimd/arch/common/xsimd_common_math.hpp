@@ -1294,12 +1294,16 @@ namespace xsimd
                         auto txgt250 = (tx > _250);
 
                         // x >= 1.5
+                        const batch_type start = tx;
+                        batch_type steps = batch_type(0.);
                         while (any(xge150 && txgt250))
                         {
-                            nx = select(txgt250, nx - batch_type(1.), nx);
-                            tx = select(txgt250, x + nx, tx);
-                            z = select(txgt250, z * tx, z);
-                            txgt250 = (tx > _250);
+                            steps -= batch_type(1.);
+                            const batch_type v = start + steps;
+                            nx = select(txgt250, steps, nx);
+                            tx = select(txgt250, v, tx);
+                            z *= select(txgt250, v, batch_type(1.));
+                            txgt250 = (v > _250);
                         }
                         r0x = select(xge150, x + nx - batch_type(2.), x);
                         r0z = select(xge150, z, r0z);
@@ -1335,8 +1339,8 @@ namespace xsimd
                             auto orig = txlt150;
                             while (any(txlt150))
                             {
-                                z = select(txlt150, z * tx, z);
-                                nx = select(txlt150, nx + batch_type(1.), nx);
+                                z *= select(txlt150, tx, batch_type(1.));
+                                nx += select(txlt150, batch_type(1.), batch_type(0.));
                                 tx = select(txlt150, x + nx, tx);
                                 txlt150 = (tx < _150) && !xge075;
                             }
@@ -1413,19 +1417,25 @@ namespace xsimd
                         batch_type p = batch_type(0.);
                         batch_type u = select(test, x, batch_type(0.));
                         auto test1 = (u >= batch_type(3.));
+                        // As in tgamma_other: a counter shared by all lanes keeps the
+                        // lane mask out of the loop carried dependency.
+                        const batch_type start = u;
+                        batch_type steps = batch_type(0.);
                         while (any(test1))
                         {
-                            p = select(test1, p - batch_type(1.), p);
-                            u = select(test1, x + p, u);
-                            z = select(test1, z * u, z);
-                            test1 = (u >= batch_type(3.));
+                            steps -= batch_type(1.);
+                            const batch_type v = start + steps;
+                            p = select(test1, steps, p);
+                            u = select(test1, v, u);
+                            z *= select(test1, v, batch_type(1.));
+                            test1 = (v >= batch_type(3.));
                         }
 
                         auto test2 = (u < batch_type(2.));
                         while (any(test2))
                         {
-                            z = select(test2, z / u, z);
-                            p = select(test2, p + batch_type(1.), p);
+                            z /= select(test2, u, batch_type(1.));
+                            p += select(test2, batch_type(1.), batch_type(0.));
                             u = select(test2, x + p, u);
                             test2 = (u < batch_type(2.));
                         }
@@ -2537,24 +2547,29 @@ namespace xsimd
 #endif
                 B z = B(1.);
                 auto test1 = (x >= B(3.));
+                // Subtracting 1 from a value in [1, 2^53) is exact, so one counter can
+                // run down every lane: the lane mask then stays out of the loop
+                // carried dependency, and finished lanes multiply by 1.
+                B y = x;
                 while (any(test1))
                 {
-                    x = select(test1, x - B(1.), x);
-                    z = select(test1, z * x, z);
-                    test1 = (x >= B(3.));
+                    y -= B(1.);
+                    x = select(test1, y, x);
+                    z *= select(test1, y, B(1.));
+                    test1 = (y >= B(3.));
                 }
                 test1 = (x < B(0.));
                 while (any(test1))
                 {
-                    z = select(test1, z / x, z);
-                    x = select(test1, x + B(1.), x);
+                    z /= select(test1, x, B(1.));
+                    x += select(test1, B(1.), B(0.));
                     test1 = (x < B(0.));
                 }
                 auto test2 = (x < B(2.));
                 while (any(test2))
                 {
-                    z = select(test2, z / x, z);
-                    x = select(test2, x + B(1.), x);
+                    z /= select(test2, x, B(1.));
+                    x += select(test2, B(1.), B(0.));
                     test2 = (x < B(2.));
                 }
                 x = z * tgamma_kernel<B>::compute(x - B(2.));
