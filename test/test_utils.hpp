@@ -398,6 +398,14 @@ namespace detail
             : msg_(std::move(msg))
         {
         }
+        // Like doctest's ContextScope: unregister, otherwise doctest keeps a dangling pointer.
+        ~StringContextScope() override
+        {
+            if (need_to_destroy)
+            {
+                destroy();
+            }
+        }
         void stringify(std::ostream* os) const override { *os << msg_; }
     };
 
