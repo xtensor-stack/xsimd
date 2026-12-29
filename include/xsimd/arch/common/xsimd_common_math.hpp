@@ -1267,10 +1267,14 @@ namespace xsimd
                 {
                     batch_type p = floor(q);
                     batch_type z = q - p;
+                    // sin(pi z) = -sin(pi (z - 1)): keep the argument small, as
+                    // z - 1 rounds away a small z
                     auto test2 = z < batch_type(0.5);
-                    z = select(test2, z - batch_type(1.), z);
+                    z = select(test2, z, z - batch_type(1.));
                     z = q * sin(z, trigo_pi_tag());
-                    return -log(constants::invpi<batch_type>() * abs(z)) - w;
+                    // Gamma(-q) and Gamma(q) agree to first order near zero, where
+                    // q sin(pi q) underflows
+                    return select(q < batch_type(0x1p-30f), w, -log(constants::invpi<batch_type>() * abs(z)) - w);
                 }
 
                 static XSIMD_INLINE batch_type other(const batch_type& x) noexcept
