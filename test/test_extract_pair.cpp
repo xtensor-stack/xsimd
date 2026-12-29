@@ -38,13 +38,9 @@ namespace xsimd
             vects.push_back(std::move(rhs_in));
 
             /* Expected shuffle data */
-            for (int i = 0; i < (num - index); ++i)
+            for (int i = 0; i < num; ++i)
             {
-                exped[i] = rhs_in[i + index];
-                if (i < index)
-                {
-                    exped[num - 1 - i] = lhs_in[index - 1 - i];
-                }
+                exped[i] = i < num - index ? rhs_in[i + index] : lhs_in[i - (num - index)];
             }
             vects.push_back(std::move(exped));
 
@@ -60,22 +56,19 @@ struct extract_pair_test
     using value_type = typename B::value_type;
     static constexpr size_t size = B::size;
 
-    void extract_pair_128()
+    void extract_pair()
     {
-        xsimd::init_extract_pair_base<value_type, size> extract_pair_base;
-        auto extract_pair_vecs = extract_pair_base.create_extract_vectors(1);
-        auto v_lhs = extract_pair_vecs[0];
-        auto v_rhs = extract_pair_vecs[1];
-        auto v_exped = extract_pair_vecs[2];
-
-        B b_lhs = B::load_unaligned(v_lhs.data());
-        B b_rhs = B::load_unaligned(v_rhs.data());
-        B b_exped = B::load_unaligned(v_exped.data());
-
-        /* Only Test 128bit */
-        if ((sizeof(value_type) * size) == 16)
+        for (size_t index = 0; index < size; ++index)
         {
-            B b_res = xsimd::extract_pair(b_lhs, b_rhs, 1);
+            xsimd::init_extract_pair_base<value_type, size> extract_pair_base;
+            auto extract_pair_vecs = extract_pair_base.create_extract_vectors(static_cast<int>(index));
+
+            B b_lhs = B::load_unaligned(extract_pair_vecs[0].data());
+            B b_rhs = B::load_unaligned(extract_pair_vecs[1].data());
+            B b_exped = B::load_unaligned(extract_pair_vecs[2].data());
+
+            B b_res = xsimd::extract_pair(b_lhs, b_rhs, index);
+            INFO("index = " << index);
             CHECK_BATCH_EQ(b_res, b_exped);
         }
     }
@@ -84,9 +77,9 @@ struct extract_pair_test
 TEST_CASE_TEMPLATE("[extract pair]", B, BATCH_TYPES)
 {
     extract_pair_test<B> Test;
-    SUBCASE("extract_pair_128")
+    SUBCASE("extract_pair")
     {
-        Test.extract_pair_128();
+        Test.extract_pair();
     }
 }
 #endif
