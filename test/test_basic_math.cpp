@@ -180,4 +180,40 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
+{
+    using T = typename B::value_type;
+    const T inf = std::numeric_limits<T>::infinity();
+    const auto first = [](B const& b)
+    {
+        std::array<T, B::size> out;
+        b.store_unaligned(out.data());
+        return out[0];
+    };
+
+    SUBCASE("fmod and remainder are exact")
+    {
+        const bool single = std::is_same<T, float>::value;
+        const T big = single ? T(1e8) : T(1e17);
+        const T max = std::numeric_limits<T>::max();
+        const T tiny = std::numeric_limits<T>::denorm_min();
+        const std::array<std::array<T, 2>, 14> cases { { { big, T(3) }, { -big, T(3) }, { T(1), T(0.1) }, { T(-1), T(0.1) }, { T(-6), T(3) },
+                                                         { T(2.5), T(1) }, { T(3.5), T(-1) }, { max, T(3) }, { max, max * T(0.75) }, { T(1), max },
+                                                         { tiny * T(7), tiny * T(2) }, { T(1), tiny * T(3) }, { T(5), inf }, { T(1e5), T(7.3) } } };
+        for (auto const& c : cases)
+        {
+            INFO("x " << c[0] << " y " << c[1]);
+            const T m = first(xsimd::fmod(B(c[0]), B(c[1])));
+            CHECK(m == std::fmod(c[0], c[1]));
+            CHECK(std::signbit(m) == std::signbit(std::fmod(c[0], c[1])));
+            const T r = first(xsimd::remainder(B(c[0]), B(c[1])));
+            CHECK(r == std::remainder(c[0], c[1]));
+            CHECK(std::signbit(r) == std::signbit(std::remainder(c[0], c[1])));
+        }
+        CHECK(std::isnan(first(xsimd::fmod(B(T(1)), B(T(0))))));
+        CHECK(std::isnan(first(xsimd::remainder(B(inf), B(T(1))))));
+    }
+}
+#endif
 #endif
