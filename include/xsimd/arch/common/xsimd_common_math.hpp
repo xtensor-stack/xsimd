@@ -1368,7 +1368,7 @@ namespace xsimd
                     batch_type x = select(inf_result, constants::nan<batch_type>(), a);
                     batch_type q = abs(x);
 #ifndef XSIMD_NO_INFINITIES
-                    inf_result = (q == constants::infinity<batch_type>());
+                    inf_result = (q == constants::infinity<batch_type>()) || inf_result;
 #endif
                     auto test = (a < batch_type(-34.));
                     batch_type r = constants::nan<batch_type>();
@@ -1376,18 +1376,27 @@ namespace xsimd
                     {
                         r = large_negative(q);
                         if (all(test))
-                            return select(inf_result, constants::nan<batch_type>(), r);
+                            return finalize(a, inf_result, r);
                     }
-                    batch_type r1 = other(a);
+                    // Lanes below -34 use large_negative; keep them out of the reduction
+                    // loops in other(), which would take about -a steps.
+                    batch_type r1 = other(select(test, batch_type(2.), a));
                     batch_type r2 = select(test, r, r1);
-#ifdef __FAST_MATH__
-                    return r2;
-#else
-                    return select(a == constants::minusinfinity<batch_type>(), constants::nan<batch_type>(), select(inf_result, constants::infinity<batch_type>(), r2));
-#endif
+                    return finalize(a, inf_result, r2);
                 }
 
             private:
+                static XSIMD_INLINE batch_type finalize(const batch_type& a, const batch_bool<double, A>& inf_result, const batch_type& r) noexcept
+                {
+#ifdef __FAST_MATH__
+                    (void)a;
+                    (void)inf_result;
+                    return r;
+#else
+                    return select(a == constants::minusinfinity<batch_type>(), constants::nan<batch_type>(), select(inf_result, constants::infinity<batch_type>(), r));
+#endif
+                }
+
                 // FIXME: cannot mark this one as XSIMD_INLINE because there's a
                 // recursive loop on `lgamma'.
                 static inline batch_type large_negative(const batch_type& q) noexcept
@@ -2531,10 +2540,10 @@ namespace xsimd
             XSIMD_INLINE B tgamma_other(const B& a, const BB& test) noexcept
             {
                 B x = select(test, B(2.), a);
-#ifndef XSIMD_NO_INFINITIES
-                auto inf_result = (a == constants::infinity<B>());
+                // tgamma overflows for a > 171.62 (double) and a > 35.05 (float), and the
+                // reduction loop below would take about a steps, never ending once a - 1 == a.
+                auto inf_result = (a > B(256.));
                 x = select(inf_result, B(2.), x);
-#endif
                 B z = B(1.);
                 auto test1 = (x >= B(3.));
                 while (any(test1))
@@ -2558,11 +2567,7 @@ namespace xsimd
                     test2 = (x < B(2.));
                 }
                 x = z * tgamma_kernel<B>::compute(x - B(2.));
-#ifndef XSIMD_NO_INFINITIES
-                return select(inf_result, a, x);
-#else
-                return x;
-#endif
+                return select(inf_result, constants::infinity<B>(), x);
             }
         }
 
