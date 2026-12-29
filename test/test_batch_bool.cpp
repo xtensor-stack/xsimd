@@ -499,6 +499,12 @@ struct batch_bool_test
         b.store_aligned(ares.data());
         CHECK_EQ(ares, arhs);
 
+        alignas(xsimd::default_arch::alignment()) std::array<bool, size + 1> unaligned;
+        std::copy(ba.begin(), ba.end(), unaligned.begin() + 1);
+        b = batch_bool_type::load_unaligned(unaligned.data() + 1);
+        CHECK_UNARY(xsimd::all(b == make_batch([this](size_t i)
+                                               { return ba[i]; })));
+
         auto bool_g = xsimd::get_bool<batch_bool_type> {};
         // load/store, almost all false
         {
