@@ -2620,18 +2620,28 @@ namespace xsimd
 #endif
         }
 
-
         namespace detail
         {
+            // GCC fuses a product into a later addition, across statements, where
+            // the target has FMA; the error terms need the product as rounded
+            template <class B>
+            XSIMD_INLINE void hide_product(B& p) noexcept
+            {
+#if XSIMD_WITH_INLINE_ASM && defined(__FP_FAST_FMA)
+                __asm__ volatile("" : "+m"(p));
+#else
+                (void)p;
+#endif
+            }
+
             // fnma only computes x - q * y exactly where the instruction exists
             template <class A>
-            constexpr bool has_fused_fma = std::is_base_of<fma3<sse4_2>, A>::value
-                || std::is_base_of<fma3<avx>, A>::value
-                || std::is_base_of<fma3<avx2>, A>::value
-                || std::is_base_of<fma3<avx2_128>, A>::value
-                || std::is_base_of<fma4, A>::value
-                || std::is_base_of<avx512f, A>::value
-                || std::is_base_of<neon64, A>::value;
+            constexpr bool has_fused_fma = std::is_base_of_v<fma3<sse4_2>, A>
+                || std::is_base_of_v<fma3<avx>, A>
+                || std::is_base_of_v<fma3<avx2>, A>
+                || std::is_base_of_v<fma3<avx2_128>, A>
+                || std::is_base_of_v<fma4, A>
+                || std::is_base_of_v<avx512f, A>;
 
             // Right shift filling with zeros, for lanes whose sign bit is clear or
             // whose result is discarded. AVX2 and SSE have no 64-bit arithmetic shift.
@@ -2690,6 +2700,7 @@ namespace xsimd
                 {
                     batch_type p = a * b;
                     reassociation_barrier(p, "pow two_prod");
+                    hide_product(p);
                     if constexpr (has_fused_fma<A>)
                     {
                         return { p, fms(a, b, p) };
@@ -2712,18 +2723,19 @@ namespace xsimd
                     const batch_type r = red.hi;
                     pair ex = fast_two_sum(batch_type(1.), r);
                     ex.lo += r * r * horner<batch_type,
-                                               0x3fe0000000000000ULL, // 5.00000000000000000000e-01
-                                               0x3fc5555555555557ULL, // 1.66666666666666712926e-01
-                                               0x3fa5555555555556ULL, // 4.16666666666666712926e-02
-                                               0x3f811111111100bcULL, // 8.33333333332608033883e-03
-                                               0x3f56c16c16c1623bULL, // 1.38888888888834163664e-03
-                                               0x3f2a01a01abf949aULL, // 1.98412698750126414732e-04
-                                               0x3efa01a01a71a6e5ULL, // 2.48015873264621892786e-05
-                                               0x3ec71de01facb5a2ULL, // 2.75572551568818722084e-06
-                                               0x3e927e4daaf8a152ULL, // 2.75572726390304325701e-07
-                                               0x3e5af4e5b663facaULL, // 2.51053181793717543282e-08
-                                               0x3e21f7458843301eULL  // 2.09150658085947127606e-09
-                                               >(r) + red.lo * ex.hi;
+                                            0x3fe0000000000000ULL, // 5.00000000000000000000e-01
+                                            0x3fc5555555555557ULL, // 1.66666666666666712926e-01
+                                            0x3fa5555555555556ULL, // 4.16666666666666712926e-02
+                                            0x3f811111111100bcULL, // 8.33333333332608033883e-03
+                                            0x3f56c16c16c1623bULL, // 1.38888888888834163664e-03
+                                            0x3f2a01a01abf949aULL, // 1.98412698750126414732e-04
+                                            0x3efa01a01a71a6e5ULL, // 2.48015873264621892786e-05
+                                            0x3ec71de01facb5a2ULL, // 2.75572551568818722084e-06
+                                            0x3e927e4daaf8a152ULL, // 2.75572726390304325701e-07
+                                            0x3e5af4e5b663facaULL, // 2.51053181793717543282e-08
+                                            0x3e21f7458843301eULL // 2.09150658085947127606e-09
+                                            >(r)
+                        + red.lo * ex.hi;
                     ex = fast_two_sum(ex.hi, ex.lo);
                     return ex;
                 }
@@ -2898,8 +2910,7 @@ namespace xsimd
                     else
                         lo3 = rlo * (ar + arhi);
                     const batch_type lo4 = dd::exact(dd::exact(t2 - hi) + arhi2);
-                    const batch_type poly = fma(ar2, fma(ar2, fma(r, batch_type(0x1.0002b8b263fc3p+0), batch_type(-0x1.2495b9b4845e9p+0)),
-                                                         fma(r, batch_type(-0x1.555555529a47ap-1), batch_type(0x1.999999959554ep-1))),
+                    const batch_type poly = fma(ar2, fma(ar2, fma(r, batch_type(0x1.0002b8b263fc3p+0), batch_type(-0x1.2495b9b4845e9p+0)), fma(r, batch_type(-0x1.555555529a47ap-1), batch_type(0x1.999999959554ep-1))),
                                                 fma(r, batch_type(0x1.0000000000006p-1), batch_type(-0x1.5555555555560p-1)));
                     return dd::fast_two_sum(hi, lo1 + lo2 + lo3 + lo4 + ar3 * poly);
                 }
@@ -2942,7 +2953,8 @@ namespace xsimd
 
                 static XSIMD_INLINE pair two_prod(batch_type const& a, batch_type const& b) noexcept
                 {
-                    const batch_type p = exact(a * b);
+                    batch_type p = exact(a * b);
+                    hide_product(p);
                     if constexpr (has_fused_fma<A>)
                     {
                         return { p, fms(a, b, p) };
@@ -3028,7 +3040,6 @@ namespace xsimd
                 return pow_double<A>::compute(x, y);
             }
         }
-
     }
 
 }

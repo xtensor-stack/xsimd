@@ -180,7 +180,6 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
-#endif
 
 #ifndef __FAST_MATH__
 TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
@@ -199,13 +198,16 @@ TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
         const bool single = sizeof(T) == sizeof(float);
         const T denorm = std::numeric_limits<T>::denorm_min();
         const T cases[][2] = {
-            { T(10), T(20) }, { T(1.0001), T(100000) }, { T(0.9949), T(single ? 12000 : 137655) },
-            { T(22.1749725), T(single ? -28.2944031 : -228.2944031) }, { T(-3), T(5) },
-            { denorm * T(1000), T(0.25) }, { T(2), T(single ? -140 : -1060) }, { T(1.5), T(single ? 200 : 1700) }
+            { T(10), T(20) }, { T(1.0001), T(100000) }, { T(0.9949), T(single ? 12000 : 137655) }, { T(22.1749725), T(single ? -28.2944031 : -228.2944031) }, { T(-3), T(5) }, { denorm * T(1000), T(0.25) }, { T(2), T(single ? -140 : -1060) }, { T(1.5), T(single ? 200 : 1700) }
         };
+        // armv7 NEON flushes subnormals to zero
+        const bool flushes = XSIMD_WITH_NEON && !XSIMD_WITH_NEON64 && sizeof(T) == sizeof(float);
         for (auto const& c : cases)
         {
             const T ref = static_cast<T>(std::pow(static_cast<long double>(c[0]), static_cast<long double>(c[1])));
+            const T min = std::numeric_limits<T>::min();
+            if (flushes && (std::fabs(c[0]) < min || std::fabs(ref) < min))
+                continue;
             INFO("pow(" << c[0] << ", " << c[1] << ")");
             const T got = first(xsimd::pow(B(c[0]), B(c[1])));
             const T ulp = std::nextafter(std::fabs(ref), inf) - std::fabs(ref);
@@ -213,4 +215,5 @@ TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
         }
     }
 }
+#endif
 #endif
