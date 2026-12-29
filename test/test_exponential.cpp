@@ -173,6 +173,26 @@ struct exponential_test
             }
         }
     }
+
+#if !defined(__FAST_MATH__) && !defined(XSIMD_NO_DENORMALS)
+    void test_log_subnormal()
+    {
+        using limits = std::numeric_limits<value_type>;
+        const value_type denorm = limits::denorm_min();
+        for (value_type x : { denorm, 3 * denorm, limits::min() / 1024, limits::min() / 2, limits::min() - denorm, limits::min() })
+        {
+            const batch_type in(x);
+            INFO("x = " << x);
+            CHECK_BATCH_EQ(batch_type(std::log(x)), log(in));
+            CHECK_BATCH_EQ(batch_type(std::log2(x)), log2(in));
+            CHECK_BATCH_EQ(batch_type(std::log10(x)), log10(in));
+
+            // The absolute error is always tiny here, so compare the relative error.
+            const batch_type root(std::cbrt(x));
+            CHECK(xsimd::all(abs(cbrt(in) - root) <= batch_type(4 * limits::epsilon()) * root));
+        }
+    }
+#endif
 };
 
 TEST_CASE_TEMPLATE("[exponential]", B, BATCH_FLOAT_TYPES)
@@ -188,5 +208,16 @@ TEST_CASE_TEMPLATE("[exponential]", B, BATCH_FLOAT_TYPES)
     {
         Test.test_log_functions();
     }
+
+#if !defined(__FAST_MATH__) && !defined(XSIMD_NO_DENORMALS)
+    // Single precision subnormals are flushed to zero on some architectures.
+    if constexpr (std::is_same_v<typename B::value_type, double>)
+    {
+        SUBCASE("log and cbrt of subnormal numbers")
+        {
+            Test.test_log_subnormal();
+        }
+    }
+#endif
 }
 #endif
