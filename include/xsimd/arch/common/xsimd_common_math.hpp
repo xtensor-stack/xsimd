@@ -422,7 +422,7 @@ namespace xsimd
                 static XSIMD_INLINE batch_type erfc4(const batch_type& x) noexcept
                 {
                     return detail::horner<batch_type,
-                                          0xbc7e4ad1ec7d0000ll, // -2.627435221016534e-17
+                                          0x0ll, // 0
                                           0x3fe20dd750429a16ll, // 5.641895835477182e-01
                                           0x3db60000e984b501ll, // 2.000889609806154e-11
                                           0xbfd20dd753ae5dfdll, // -2.820947949598745e-01
@@ -479,6 +479,8 @@ namespace xsimd
         {
             using batch_type = batch<double, A>;
             batch_type x = abs(self);
+            // erf(x) is 1 long before this limit, and erfc3 overflows for large x
+            x = select(x > batch_type(30.), batch_type(30.), x);
             batch_type xx = x * x;
             batch_type lim1(0.65);
             batch_type lim2(2.2);
@@ -503,9 +505,6 @@ namespace xsimd
             }
             batch_type z = batch_type(1.) - ex * detail::erf_kernel<batch_type>::erfc3(x);
             z = select(self < batch_type(0.), -z, z);
-#ifndef XSIMD_NO_INFINITIES
-            z = select(xsimd::isinf(self), sign(self), z);
-#endif
             return select(test2, r1, z);
         }
 
@@ -562,11 +561,13 @@ namespace xsimd
                 if (all(test1 || test3))
                     return select(test0, batch_type(2.) - r1, r1);
             }
-            batch_type z = ex * detail::erf_kernel<batch_type>::erfc3(x);
-            r1 = select(test2, r1, z);
-#ifndef XSIMD_NO_INFINITIES
-            r1 = select(x == constants::infinity<batch_type>(), batch_type(0.), r1);
-#endif
+            auto test4 = x < batch_type(6.);
+            batch_type z = detail::erf_kernel<batch_type>::erfc3(x);
+            if (!all(test4))
+            {
+                z = select(test4, z, detail::erf_kernel<batch_type>::erfc4(batch_type(1.) / x));
+            }
+            r1 = select(test2, r1, ex * z);
             return select(test0, batch_type(2.) - r1, r1);
         }
 

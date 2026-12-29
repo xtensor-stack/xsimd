@@ -77,6 +77,35 @@ struct error_gamma_test
         }
     }
 
+    void test_error_functions_large_input()
+    {
+        value_type max = std::numeric_limits<value_type>::max();
+        std::vector<value_type> values = { value_type(30), value_type(1e20), std::sqrt(max), max / 2, max };
+#ifndef __FAST_MATH__
+        values.push_back(std::numeric_limits<value_type>::infinity());
+#endif
+        for (value_type v : values)
+        {
+            CAPTURE(v);
+            CHECK_BATCH_EQ(erf(batch_type(v)), batch_type(1));
+            CHECK_BATCH_EQ(erf(batch_type(-v)), batch_type(-1));
+            CHECK_BATCH_EQ(erfc(batch_type(v)), batch_type(0));
+            CHECK_BATCH_EQ(erfc(batch_type(-v)), batch_type(2));
+        }
+    }
+
+    void test_erfc_tail()
+    {
+        // The result is much smaller than 1, so check the relative error.
+        value_type max_error = std::is_same<value_type, double>::value ? value_type(1e-11) : value_type(1e-4);
+        for (value_type v = value_type(2.5); v < value_type(9); v += value_type(0.125))
+        {
+            CAPTURE(v);
+            value_type ref = std::erfc(v);
+            CHECK(std::abs(erfc(batch_type(v)).get(0) - ref) <= max_error * ref);
+        }
+    }
+
     void test_gamma_functions()
     {
         // tgamma
@@ -152,6 +181,16 @@ TEST_CASE_TEMPLATE("[error gamma]", B, BATCH_FLOAT_TYPES)
     SUBCASE("error")
     {
         Test.test_error_functions();
+    }
+
+    SUBCASE("error, large input")
+    {
+        Test.test_error_functions_large_input();
+    }
+
+    SUBCASE("erfc tail")
+    {
+        Test.test_erfc_tail();
     }
 
     SUBCASE("gamma")
