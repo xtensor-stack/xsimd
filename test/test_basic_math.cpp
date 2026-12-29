@@ -180,4 +180,25 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[math edge cases]", B, xsimd::batch<float>)
+{
+    using T = typename B::value_type;
+    const auto first = [](B const& b)
+    {
+        std::array<T, B::size> out;
+        b.store_unaligned(out.data());
+        return out[0];
+    };
+
+    SUBCASE("lgamma of a tiny negative number")
+    {
+        for (T v : { T(-1e-10), T(-1e-20), T(-1e-35) })
+        {
+            INFO("lgamma(" << v << ")");
+            CHECK(first(xsimd::lgamma(B(v))) == doctest::Approx(std::lgamma(v)));
+        }
+    }
+}
+#endif
 #endif
