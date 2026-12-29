@@ -183,6 +183,43 @@ struct power_test
                 CHECK_BATCH_EQ(ref, out);
             }
         }
+        // pow with all-positive and mixed-sign bases
+        {
+            const value_type bases[] = { 2, -2, 2, -2, 2, -2 };
+            const value_type exps[] = { 3, 3, 2, 2, value_type(.5), value_type(.5) };
+            for (bool positive : { true, false })
+            {
+                vector_type base(size * 6), expo(size * 6), res(size * 6);
+                for (size_t i = 0; i < base.size(); ++i)
+                {
+                    base[i] = positive ? std::abs(bases[i % 6]) : bases[i % 6];
+                    expo[i] = exps[i % 6];
+                }
+                for (size_t i = 0; i < base.size(); i += size)
+                {
+                    batch_type b, e;
+                    detail::load_batch(b, base, i);
+                    detail::load_batch(e, expo, i);
+                    pow(b, e).store_unaligned(res.data() + i);
+                }
+                for (size_t i = 0; i < res.size(); ++i)
+                {
+                    INFO("pow sign, base " << base[i] << " exp " << expo[i]);
+                    const value_type ref = std::pow(base[i], expo[i]);
+                    // not std::isnan(ref): fast-math folds it to false
+                    if (base[i] < 0 && expo[i] != std::trunc(expo[i]))
+                    {
+#ifndef __FAST_MATH__
+                        CHECK(std::isnan(res[i]));
+#endif
+                    }
+                    else
+                    {
+                        CHECK(res[i] == doctest::Approx(ref));
+                    }
+                }
+            }
+        }
     }
 };
 

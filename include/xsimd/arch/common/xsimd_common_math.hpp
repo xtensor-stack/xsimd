@@ -2048,6 +2048,8 @@ namespace xsimd
             const auto exp_arg = select(unit_result, zero, exponent * log(log_arg));
             auto z = select(zero_pow_positive, zero, exp(exp_arg));
             const auto negative_base = base < zero;
+            if (!any(negative_base))
+                return z;
             // y is odd iff |y| - 2*trunc(|y|/2) == 1. Avoid subtracting one,
             // which can round large even exponents to an even integer.
             const auto abs_exponent = abs(exponent);
