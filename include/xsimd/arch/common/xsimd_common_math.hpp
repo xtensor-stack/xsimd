@@ -157,6 +157,17 @@ namespace xsimd
             return self;
         }
 
+        namespace detail
+        {
+            // Right shift filling with zeros, for lanes whose sign bit is clear or
+            // whose result is discarded. AVX2 and SSE have no 64-bit arithmetic shift.
+            template <int N, class T, class A>
+            XSIMD_INLINE batch<T, A> shift_right_zero(batch<T, A> const& x) noexcept
+            {
+                return ::xsimd::bitwise_cast<T>(::xsimd::bitwise_cast<std::make_unsigned_t<T>>(x) >> N);
+            }
+        }
+
         // cbrt
         /* origin: boost/simd/arch/common/simd/function/cbrt.hpp */
         /*
@@ -238,11 +249,16 @@ namespace xsimd
                                0x3fe17e1fc7e59d58ull,
                                0xbfc13c93386fdff6ull>(x);
             auto flag = e >= typename i_type::value_type(0);
-            i_type e1 = abs(e);
+            i_type e1 = select(flag, e, i_type(0) - e);
             i_type rem = e1;
-            e1 /= i_type(3);
-            rem -= e1 * i_type(3);
-            e = e1 * sign(e);
+            // e1 / 3: frexp yields 0 <= e1 <= 1025, even for special values.
+            // 683/2048 = 1/3 + 1/6144, so the excess is < 1/3 and the floor is exact.
+            // The product fits the low half of each lane, and unlike a 64-bit
+            // multiply a 32-bit one is native.
+            const auto product = ::xsimd::bitwise_cast<int32_t>(e1) * ::xsimd::bitwise_cast<int32_t>(i_type(683));
+            e1 = detail::shift_right_zero<11>(::xsimd::bitwise_cast<typename i_type::value_type>(product));
+            rem -= e1 + e1 + e1;
+            e = select(flag, e1, i_type(0) - e1);
             const batch_type cbrt2 = select(batch_bool_cast<double>(flag), CBRT2, CBRT2I);
             const batch_type cbrt4 = select(batch_bool_cast<double>(flag), CBRT4, CBRT4I);
             batch_type fact = select(batch_bool_cast<double>(rem == i_type(1)), cbrt2, batch_type(1.));
