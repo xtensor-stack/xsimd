@@ -2033,6 +2033,21 @@ namespace xsimd
          * (See copy at http://boost.org/LICENSE_1_0.txt)
          * ====================================================
          */
+        namespace detail
+        {
+            template <class A>
+            XSIMD_INLINE batch<float, A> pow_magnitude(batch<float, A> const& x, batch<float, A> const& y) noexcept;
+            template <class A>
+            XSIMD_INLINE batch<double, A> pow_magnitude(batch<double, A> const& x, batch<double, A> const& y) noexcept;
+
+            // other element types
+            template <class A, class T>
+            XSIMD_INLINE batch<T, A> pow_magnitude(batch<T, A> const& x, batch<T, A> const& y) noexcept
+            {
+                return exp(y * log(x));
+            }
+        }
+
         template <class A, class T>
         XSIMD_INLINE batch<T, A> pow(batch<T, A> const& base, batch<T, A> const& exponent, requires_arch<common>) noexcept
         {
@@ -2043,10 +2058,23 @@ namespace xsimd
             // x^(+/-0), 1^y, and (-1)^(+/-inf) all evaluate to 1.
             const auto unit_result = exponent == zero || base == one || (base == -one && infinite_exponent);
             const auto zero_pow_positive = base == zero && exponent > zero;
-            const auto log_arg = select(zero_pow_positive, one, abs(base));
-            // Compute exp(0) for unit results to avoid invalid conversions on WASM.
-            const auto exp_arg = select(unit_result, zero, exponent * log(log_arg));
-            auto z = select(zero_pow_positive, zero, exp(exp_arg));
+            const auto ax = abs(base);
+            // Compute 1^0 for unit results to avoid invalid conversions on WASM.
+            const auto y = select(unit_result, zero, exponent);
+            const auto big = batch_type(std::numeric_limits<T>::max());
+            const auto ordinary = ax > zero && ax <= big && abs(exponent) <= big && !unit_result;
+            batch_type z;
+            if (all(ordinary))
+            {
+                z = detail::pow_magnitude(ax, y);
+            }
+            else
+            {
+                // zeros, infinities and NaNs take their limits from exp and log
+                const auto log_arg = select(zero_pow_positive || unit_result, one, ax);
+                z = select(zero_pow_positive, zero, exp(y * log(log_arg)));
+                z = select(ordinary, detail::pow_magnitude(select(ordinary, ax, one), select(ordinary, y, zero)), z);
+            }
             const auto negative_base = base < zero;
             // y is odd iff |y| - 2*trunc(|y|/2) == 1. Avoid subtracting one,
             // which can round large even exponents to an even integer.
@@ -2592,6 +2620,426 @@ namespace xsimd
 #endif
         }
 
+        namespace detail
+        {
+            // GCC fuses a product into a later addition, across statements, where
+            // the target has FMA; the error terms need the product as rounded
+            template <class B>
+            XSIMD_INLINE void hide_product(B& p) noexcept
+            {
+#if XSIMD_WITH_INLINE_ASM && defined(__FP_FAST_FMA)
+                __asm__ volatile("" : "+m"(p));
+#else
+                (void)p;
+#endif
+            }
+
+            // fnma only computes x - q * y exactly where the instruction exists
+            template <class A>
+            constexpr bool has_fused_fma = std::is_base_of_v<fma3<sse4_2>, A>
+                || std::is_base_of_v<fma3<avx>, A>
+                || std::is_base_of_v<fma3<avx2>, A>
+                || std::is_base_of_v<fma3<avx2_128>, A>
+                || std::is_base_of_v<fma4, A>
+                || std::is_base_of_v<avx512f, A>;
+
+            // Right shift filling with zeros, for lanes whose sign bit is clear or
+            // whose result is discarded. AVX2 and SSE have no 64-bit arithmetic shift.
+            template <int N, class A>
+            XSIMD_INLINE batch<int64_t, A> pow_shift_right(batch<int64_t, A> const& x) noexcept
+            {
+                return ::xsimd::bitwise_cast<int64_t>(::xsimd::bitwise_cast<uint64_t>(x) >> N);
+            }
+
+            // 2^k for integral k in double precision, as ldexp(1, to_int(k)) but
+            // without the double to int64 conversion most ISAs lack: adding
+            // 2^52 + 2^51 + 1023 leaves k + 1023 in the low mantissa bits, which
+            // the shift moves into the exponent field.
+            template <class A>
+            XSIMD_INLINE batch<double, A> pow2_integral(batch<double, A> const& k) noexcept
+            {
+                const auto biased = k + batch<double, A>(6755399441055744. + 1023.);
+                return ::xsimd::bitwise_cast<double>(::xsimd::bitwise_cast<int64_t>(biased) << 52);
+            }
+
+            template <class A>
+            struct double_double
+            {
+                using batch_type = batch<double, A>;
+
+                struct pair
+                {
+                    batch_type hi, lo;
+                };
+
+                static XSIMD_INLINE batch_type exact(batch_type x) noexcept
+                {
+                    reassociation_barrier(x, "pow error term");
+                    return x;
+                }
+
+                // two_sum for |a| >= |b| or a == 0
+                static XSIMD_INLINE pair fast_two_sum(batch_type const& a, batch_type const& b) noexcept
+                {
+                    const batch_type s = exact(a + b);
+                    return { s, exact(b - exact(s - a)) };
+                }
+
+                static XSIMD_INLINE pair two_sum(batch_type const& a, batch_type const& b) noexcept
+                {
+                    batch_type s = a + b;
+                    reassociation_barrier(s, "pow two_sum");
+                    batch_type v = s - a;
+                    reassociation_barrier(v, "pow two_sum");
+                    batch_type ea = a - exact(s - v);
+                    reassociation_barrier(ea, "pow two_sum");
+                    return { s, ea + exact(b - v) };
+                }
+
+                static XSIMD_INLINE pair two_prod(batch_type const& a, batch_type const& b) noexcept
+                {
+                    batch_type p = a * b;
+                    reassociation_barrier(p, "pow two_prod");
+                    hide_product(p);
+                    if constexpr (has_fused_fma<A>)
+                    {
+                        return { p, fms(a, b, p) };
+                    }
+                    // Dekker, splitting by masking so that contraction cannot break it
+                    const batch_type mask = ::xsimd::bitwise_cast<double>(batch<uint64_t, A>(0xfffffffff8000000ULL));
+                    const batch_type ah = a & mask, al = a - ah;
+                    const batch_type bh = b & mask, bl = b - bh;
+                    const batch_type e = exact(ah * bh - p);
+                    return { p, exact(exact(e + ah * bl) + al * bh) + al * bl };
+                }
+
+                // exp(x.hi + x.lo) = (result.hi + result.lo) 2^k
+                static XSIMD_INLINE pair exp(pair const& x, batch_type& k) noexcept
+                {
+                    k = nearbyint(x.hi * batch_type(0x1.71547652b82fep+0));
+                    batch_type rh = x.hi - k * batch_type(0x1.62e42fefa3800p-1);
+                    reassociation_barrier(rh, "pow range reduction");
+                    const pair red = two_sum(rh, x.lo - k * batch_type(0x1.ef35793c76730p-45));
+                    const batch_type r = red.hi;
+                    pair ex = fast_two_sum(batch_type(1.), r);
+                    ex.lo += r * r * horner<batch_type,
+                                            0x3fe0000000000000ULL, // 5.00000000000000000000e-01
+                                            0x3fc5555555555557ULL, // 1.66666666666666712926e-01
+                                            0x3fa5555555555556ULL, // 4.16666666666666712926e-02
+                                            0x3f811111111100bcULL, // 8.33333333332608033883e-03
+                                            0x3f56c16c16c1623bULL, // 1.38888888888834163664e-03
+                                            0x3f2a01a01abf949aULL, // 1.98412698750126414732e-04
+                                            0x3efa01a01a71a6e5ULL, // 2.48015873264621892786e-05
+                                            0x3ec71de01facb5a2ULL, // 2.75572551568818722084e-06
+                                            0x3e927e4daaf8a152ULL, // 2.75572726390304325701e-07
+                                            0x3e5af4e5b663facaULL, // 2.51053181793717543282e-08
+                                            0x3e21f7458843301eULL // 2.09150658085947127606e-09
+                                            >(r)
+                        + red.lo * ex.hi;
+                    ex = fast_two_sum(ex.hi, ex.lo);
+                    return ex;
+                }
+            };
+
+            template <class A>
+            struct pow_double
+            {
+                using batch_type = batch<double, A>;
+                using dd = double_double<A>;
+                using pair = typename dd::pair;
+
+                // log(x) for positive finite x, to a relative error below 2^-68.
+                // Tables and algorithm from ARM optimized-routines, math/pow.c:
+                // Copyright (c) 2018-2020, Arm Limited. SPDX-License-Identifier: MIT
+                static XSIMD_INLINE pair log(batch_type const& x) noexcept
+                {
+                    alignas(64) static constexpr double inverse[128] = {
+                        0x1.6a00000000000p+0, 0x1.6800000000000p+0, 0x1.6600000000000p+0, 0x1.6400000000000p+0,
+                        0x1.6200000000000p+0, 0x1.6000000000000p+0, 0x1.5e00000000000p+0, 0x1.5c00000000000p+0,
+                        0x1.5a00000000000p+0, 0x1.5800000000000p+0, 0x1.5600000000000p+0, 0x1.5600000000000p+0,
+                        0x1.5400000000000p+0, 0x1.5200000000000p+0, 0x1.5000000000000p+0, 0x1.4e00000000000p+0,
+                        0x1.4c00000000000p+0, 0x1.4a00000000000p+0, 0x1.4a00000000000p+0, 0x1.4800000000000p+0,
+                        0x1.4600000000000p+0, 0x1.4400000000000p+0, 0x1.4200000000000p+0, 0x1.4000000000000p+0,
+                        0x1.4000000000000p+0, 0x1.3e00000000000p+0, 0x1.3c00000000000p+0, 0x1.3a00000000000p+0,
+                        0x1.3a00000000000p+0, 0x1.3800000000000p+0, 0x1.3600000000000p+0, 0x1.3400000000000p+0,
+                        0x1.3400000000000p+0, 0x1.3200000000000p+0, 0x1.3000000000000p+0, 0x1.3000000000000p+0,
+                        0x1.2e00000000000p+0, 0x1.2c00000000000p+0, 0x1.2c00000000000p+0, 0x1.2a00000000000p+0,
+                        0x1.2800000000000p+0, 0x1.2600000000000p+0, 0x1.2600000000000p+0, 0x1.2400000000000p+0,
+                        0x1.2400000000000p+0, 0x1.2200000000000p+0, 0x1.2000000000000p+0, 0x1.2000000000000p+0,
+                        0x1.1e00000000000p+0, 0x1.1c00000000000p+0, 0x1.1c00000000000p+0, 0x1.1a00000000000p+0,
+                        0x1.1a00000000000p+0, 0x1.1800000000000p+0, 0x1.1600000000000p+0, 0x1.1600000000000p+0,
+                        0x1.1400000000000p+0, 0x1.1400000000000p+0, 0x1.1200000000000p+0, 0x1.1000000000000p+0,
+                        0x1.1000000000000p+0, 0x1.0e00000000000p+0, 0x1.0e00000000000p+0, 0x1.0c00000000000p+0,
+                        0x1.0c00000000000p+0, 0x1.0a00000000000p+0, 0x1.0a00000000000p+0, 0x1.0800000000000p+0,
+                        0x1.0800000000000p+0, 0x1.0600000000000p+0, 0x1.0400000000000p+0, 0x1.0400000000000p+0,
+                        0x1.0200000000000p+0, 0x1.0200000000000p+0, 0x1.0000000000000p+0, 0x1.0000000000000p+0,
+                        0x1.fc00000000000p-1, 0x1.f800000000000p-1, 0x1.f400000000000p-1, 0x1.f000000000000p-1,
+                        0x1.ec00000000000p-1, 0x1.e800000000000p-1, 0x1.e400000000000p-1, 0x1.e200000000000p-1,
+                        0x1.de00000000000p-1, 0x1.da00000000000p-1, 0x1.d600000000000p-1, 0x1.d400000000000p-1,
+                        0x1.d000000000000p-1, 0x1.cc00000000000p-1, 0x1.ca00000000000p-1, 0x1.c600000000000p-1,
+                        0x1.c400000000000p-1, 0x1.c000000000000p-1, 0x1.be00000000000p-1, 0x1.ba00000000000p-1,
+                        0x1.b800000000000p-1, 0x1.b400000000000p-1, 0x1.b200000000000p-1, 0x1.ae00000000000p-1,
+                        0x1.ac00000000000p-1, 0x1.aa00000000000p-1, 0x1.a600000000000p-1, 0x1.a400000000000p-1,
+                        0x1.a000000000000p-1, 0x1.9e00000000000p-1, 0x1.9c00000000000p-1, 0x1.9a00000000000p-1,
+                        0x1.9600000000000p-1, 0x1.9400000000000p-1, 0x1.9200000000000p-1, 0x1.9000000000000p-1,
+                        0x1.8c00000000000p-1, 0x1.8a00000000000p-1, 0x1.8800000000000p-1, 0x1.8600000000000p-1,
+                        0x1.8400000000000p-1, 0x1.8200000000000p-1, 0x1.7e00000000000p-1, 0x1.7c00000000000p-1,
+                        0x1.7a00000000000p-1, 0x1.7800000000000p-1, 0x1.7600000000000p-1, 0x1.7400000000000p-1,
+                        0x1.7200000000000p-1, 0x1.7000000000000p-1, 0x1.6e00000000000p-1, 0x1.6c00000000000p-1
+                    };
+                    alignas(64) static constexpr double logc[128] = {
+                        -0x1.62c82f2b9c800p-2, -0x1.5d1bdbf580800p-2, -0x1.5767717455800p-2, -0x1.51aad872df800p-2,
+                        -0x1.4be5f95777800p-2, -0x1.4618bc21c6000p-2, -0x1.404308686a800p-2, -0x1.3a64c55694800p-2,
+                        -0x1.347dd9a988000p-2, -0x1.2e8e2bae12000p-2, -0x1.2895a13de8800p-2, -0x1.2895a13de8800p-2,
+                        -0x1.22941fbcf7800p-2, -0x1.1c898c1699800p-2, -0x1.1675cababa800p-2, -0x1.1058bf9ae4800p-2,
+                        -0x1.0a324e2739000p-2, -0x1.0402594b4d000p-2, -0x1.0402594b4d000p-2, -0x1.fb9186d5e4000p-3,
+                        -0x1.ef0adcbdc6000p-3, -0x1.e27076e2af000p-3, -0x1.d5c216b4fc000p-3, -0x1.c8ff7c79aa000p-3,
+                        -0x1.c8ff7c79aa000p-3, -0x1.bc286742d9000p-3, -0x1.af3c94e80c000p-3, -0x1.a23bc1fe2b000p-3,
+                        -0x1.a23bc1fe2b000p-3, -0x1.9525a9cf45000p-3, -0x1.87fa06520d000p-3, -0x1.7ab890210e000p-3,
+                        -0x1.7ab890210e000p-3, -0x1.6d60fe719d000p-3, -0x1.5ff3070a79000p-3, -0x1.5ff3070a79000p-3,
+                        -0x1.526e5e3a1b000p-3, -0x1.44d2b6ccb8000p-3, -0x1.44d2b6ccb8000p-3, -0x1.371fc201e9000p-3,
+                        -0x1.29552f81ff000p-3, -0x1.1b72ad52f6000p-3, -0x1.1b72ad52f6000p-3, -0x1.0d77e7cd09000p-3,
+                        -0x1.0d77e7cd09000p-3, -0x1.fec9131dbe000p-4, -0x1.e27076e2b0000p-4, -0x1.e27076e2b0000p-4,
+                        -0x1.c5e548f5bc000p-4, -0x1.a926d3a4ae000p-4, -0x1.a926d3a4ae000p-4, -0x1.8c345d631a000p-4,
+                        -0x1.8c345d631a000p-4, -0x1.6f0d28ae56000p-4, -0x1.51b073f062000p-4, -0x1.51b073f062000p-4,
+                        -0x1.341d7961be000p-4, -0x1.341d7961be000p-4, -0x1.16536eea38000p-4, -0x1.f0a30c0118000p-5,
+                        -0x1.f0a30c0118000p-5, -0x1.b42dd71198000p-5, -0x1.b42dd71198000p-5, -0x1.77458f632c000p-5,
+                        -0x1.77458f632c000p-5, -0x1.39e87b9fec000p-5, -0x1.39e87b9fec000p-5, -0x1.f829b0e780000p-6,
+                        -0x1.f829b0e780000p-6, -0x1.7b91b07d58000p-6, -0x1.fc0a8b0fc0000p-7, -0x1.fc0a8b0fc0000p-7,
+                        -0x1.fe02a6b100000p-8, -0x1.fe02a6b100000p-8, 0x0.0000000000000p+0, 0x0.0000000000000p+0,
+                        0x1.0101575890000p-7, 0x1.0205658938000p-6, 0x1.8492528c90000p-6, 0x1.0415d89e74000p-5,
+                        0x1.466aed42e0000p-5, 0x1.894aa149fc000p-5, 0x1.ccb73cdddc000p-5, 0x1.eea31c006c000p-5,
+                        0x1.1973bd1466000p-4, 0x1.3bdf5a7d1e000p-4, 0x1.5e95a4d97a000p-4, 0x1.700d30aeac000p-4,
+                        0x1.9335e5d594000p-4, 0x1.b6ac88dad6000p-4, 0x1.c885801bc4000p-4, 0x1.ec739830a2000p-4,
+                        0x1.fe89139dbe000p-4, 0x1.1178e8227e000p-3, 0x1.1aa2b7e23f000p-3, 0x1.2d1610c868000p-3,
+                        0x1.365fcb0159000p-3, 0x1.4913d8333b000p-3, 0x1.527e5e4a1b000p-3, 0x1.6574ebe8c1000p-3,
+                        0x1.6f0128b757000p-3, 0x1.7898d85445000p-3, 0x1.8beafeb390000p-3, 0x1.95a5adcf70000p-3,
+                        0x1.a93ed3c8ae000p-3, 0x1.b31d8575bd000p-3, 0x1.bd087383be000p-3, 0x1.c6ffbc6f01000p-3,
+                        0x1.db13db0d49000p-3, 0x1.e530effe71000p-3, 0x1.ef5ade4dd0000p-3, 0x1.f991c6cb3b000p-3,
+                        0x1.07138604d5800p-2, 0x1.0c42d67616000p-2, 0x1.1178e8227e800p-2, 0x1.16b5ccbacf800p-2,
+                        0x1.1bf99635a6800p-2, 0x1.214456d0eb800p-2, 0x1.2bef07cdc9000p-2, 0x1.314f1e1d36000p-2,
+                        0x1.36b6776be1000p-2, 0x1.3c25277333000p-2, 0x1.419b423d5e800p-2, 0x1.4718dc271c800p-2,
+                        0x1.4c9e09e173000p-2, 0x1.522ae0738a000p-2, 0x1.57bf753c8d000p-2, 0x1.5d5bddf596000p-2
+                    };
+                    alignas(64) static constexpr double logctail[128] = {
+                        0x1.ab42428375680p-48, -0x1.ca508d8e0f720p-46, -0x1.362a4d5b6506dp-45, -0x1.684e49eb067d5p-49,
+                        -0x1.41b6993293ee0p-47, 0x1.3d82f484c84ccp-46, 0x1.c42f3ed820b3ap-50, 0x1.0b1c686519460p-45,
+                        0x1.5594dd4c58092p-45, 0x1.67b1e99b72bd8p-45, 0x1.5ca14b6cfb03fp-46, 0x1.5ca14b6cfb03fp-46,
+                        -0x1.65a242853da76p-46, -0x1.fafbc68e75404p-46, 0x1.f1fc63382a8f0p-46, -0x1.6a8c4fd055a66p-45,
+                        -0x1.c6bee7ef4030ep-47, -0x1.036b89ef42d7fp-48, -0x1.036b89ef42d7fp-48, 0x1.d572aab993c87p-47,
+                        0x1.b26b79c86af24p-45, -0x1.72f4f543fff10p-46, 0x1.1ba91bbca681bp-45, 0x1.7794f689f8434p-45,
+                        0x1.7794f689f8434p-45, 0x1.94eb0318bb78fp-46, 0x1.a4e633fcd9066p-52, -0x1.58c64dc46c1eap-45,
+                        -0x1.58c64dc46c1eap-45, -0x1.ad1d904c1d4e3p-45, 0x1.bbdbf7fdbfa09p-45, 0x1.bdb9072534a58p-45,
+                        0x1.bdb9072534a58p-45, -0x1.0e46aa3b2e266p-46, -0x1.e9e439f105039p-46, -0x1.e9e439f105039p-46,
+                        -0x1.0de8b90075b8fp-45, 0x1.70cc16135783cp-46, 0x1.70cc16135783cp-46, 0x1.178864d27543ap-48,
+                        -0x1.48d301771c408p-45, -0x1.e80a41811a396p-45, -0x1.e80a41811a396p-45, 0x1.a699688e85bf4p-47,
+                        0x1.a699688e85bf4p-47, -0x1.575545ca333f2p-45, 0x1.a342c2af0003cp-45, 0x1.a342c2af0003cp-45,
+                        -0x1.d0c57585fbe06p-46, 0x1.53935e85baac8p-45, 0x1.53935e85baac8p-45, 0x1.37c294d2f5668p-46,
+                        0x1.37c294d2f5668p-46, -0x1.69737c93373dap-45, 0x1.f025b61c65e57p-46, 0x1.f025b61c65e57p-46,
+                        0x1.c5edaccf913dfp-45, 0x1.c5edaccf913dfp-45, 0x1.47c5e768fa309p-46, 0x1.d599e83368e91p-45,
+                        0x1.d599e83368e91p-45, 0x1.c827ae5d6704cp-46, 0x1.c827ae5d6704cp-46, -0x1.cfc4634f2a1eep-45,
+                        -0x1.cfc4634f2a1eep-45, 0x1.502b7f526feaap-48, 0x1.502b7f526feaap-48, -0x1.980267c7e09e4p-45,
+                        -0x1.980267c7e09e4p-45, -0x1.88d5493faa639p-45, -0x1.f1e7cf6d3a69cp-50, -0x1.f1e7cf6d3a69cp-50,
+                        -0x1.9e23f0dda40e4p-46, -0x1.9e23f0dda40e4p-46, 0x0.0000000000000p+0, 0x0.0000000000000p+0,
+                        -0x1.0c76b999d2be8p-46, -0x1.3dc5b06e2f7d2p-45, -0x1.aa0ba325a0c34p-45, 0x1.111c05cf1d753p-47,
+                        -0x1.c167375bdfd28p-45, -0x1.97995d05a267dp-46, -0x1.a68f247d82807p-46, -0x1.e113e4fc93b7bp-47,
+                        -0x1.5325d560d9e9bp-45, 0x1.cc85ea5db4ed7p-45, -0x1.c69063c5d1d1ep-45, 0x1.c1e8da99ded32p-49,
+                        0x1.3115c3abd47dap-45, -0x1.390802bf768e5p-46, 0x1.646d1c65aacd3p-45, -0x1.dc068afe645e0p-45,
+                        -0x1.534d64fa10afdp-45, 0x1.1ef78ce2d07f2p-45, 0x1.ca78e44389934p-45, 0x1.39d6ccb81b4a1p-47,
+                        0x1.62fa8234b7289p-51, 0x1.5837954fdb678p-45, 0x1.633e8e5697dc7p-45, 0x1.9cf8b2c3c2e78p-46,
+                        -0x1.5118de59c21e1p-45, -0x1.c661070914305p-46, -0x1.73d54aae92cd1p-47, 0x1.7f22858a0ff6fp-47,
+                        -0x1.8724350562169p-45, -0x1.c358d4eace1aap-47, -0x1.d4bc4595412b6p-45, -0x1.1ec72c5962bd2p-48,
+                        -0x1.aff2af715b035p-45, 0x1.212276041f430p-51, -0x1.a211565bb8e11p-51, 0x1.bcbecca0cdf30p-46,
+                        0x1.89cdb16ed4e91p-48, 0x1.7188b163ceae9p-45, -0x1.c210e63a5f01cp-45, 0x1.b9acdf7a51681p-45,
+                        0x1.ca6ed5147bdb7p-45, 0x1.a87deba46baeap-47, 0x1.a9cfa4a5004f4p-45, -0x1.8e27ad3213cb8p-45,
+                        0x1.16ecdb0f177c8p-46, 0x1.83b54b606bd5cp-46, 0x1.8e436ec90e09dp-47, -0x1.f27ce0967d675p-45,
+                        -0x1.e20891b0ad8a4p-45, 0x1.ebe708164c759p-45, 0x1.fadedee5d40efp-46, -0x1.a0b2a08a465dcp-47
+                    };
+                    using int_type = batch<int64_t, A>;
+                    int_type ix = ::xsimd::bitwise_cast<int64_t>(x);
+                    const auto subnormal = x < batch_type(0x1p-1022);
+                    if (any(subnormal))
+                    {
+                        const batch_type scaled = x * select(subnormal, batch_type(0x1p52), batch_type(1.));
+                        ix = ::xsimd::bitwise_cast<int64_t>(scaled)
+                            - ::xsimd::bitwise_cast<int64_t>(select(subnormal, ::xsimd::bitwise_cast<double>(batch<uint64_t, A>(52ULL << 52)), batch_type(0.)));
+                    }
+                    // x = 2^k z with z in [0.705, 1.41), split into 128 subintervals
+                    const int_type tmp = ix - int_type(0x3fe6955500000000LL);
+                    const int_type i = pow_shift_right<45>(tmp) & int_type(127);
+                    const int_type iz = ix - (tmp & int_type(~0xfffffffffffffLL));
+                    const batch_type z = ::xsimd::bitwise_cast<double>(iz);
+                    // k is in [-1075, 1024]: biased by 2048, or-ing it into 2^52 converts it
+                    const batch_type k = ::xsimd::bitwise_cast<double>(pow_shift_right<52>(tmp + int_type(static_cast<int64_t>(0x8000000000000000ULL))) | int_type(0x4330000000000000LL))
+                        - batch_type(0x1p52 + 2048.);
+                    const batch_type invc = batch_type::gather(inverse, i);
+
+                    // r = z * invc - 1 is exact; without a fused multiply-add,
+                    // compute it in two parts
+                    batch_type rhi, rlo, r;
+                    if constexpr (has_fused_fma<A>)
+                    {
+                        r = fms(z, invc, batch_type(1.));
+                        rhi = r;
+                        rlo = batch_type(0.);
+                    }
+                    else
+                    {
+                        const batch_type zhi = ::xsimd::bitwise_cast<double>((iz + int_type(1LL << 31)) & int_type(~0xffffffffLL));
+                        rhi = dd::exact(zhi * invc - batch_type(1.));
+                        rlo = (z - zhi) * invc;
+                        r = rhi + rlo;
+                    }
+
+                    const batch_type t1 = dd::exact(k * batch_type(0x1.62e42fefa3800p-1) + batch_type::gather(logc, i));
+                    const batch_type t2 = dd::exact(t1 + r);
+                    const batch_type lo1 = k * batch_type(0x1.ef35793c76730p-45) + batch_type::gather(logctail, i);
+                    // r and arhi2 must cancel here before joining the other small terms
+                    const batch_type lo2 = dd::exact(dd::exact(t1 - t2) + r);
+
+                    const batch_type ar = r * batch_type(-0.5);
+                    const batch_type ar2 = r * ar;
+                    const batch_type ar3 = r * ar2;
+                    const batch_type arhi = rhi * batch_type(-0.5);
+                    const batch_type arhi2 = dd::exact(rhi * arhi);
+                    const batch_type hi = dd::exact(t2 + arhi2);
+                    batch_type lo3;
+                    // arhi2 is ar2 here, behind a barrier so that the product is kept
+                    if constexpr (has_fused_fma<A>)
+                        lo3 = fms(ar, r, arhi2);
+                    else
+                        lo3 = rlo * (ar + arhi);
+                    const batch_type lo4 = dd::exact(dd::exact(t2 - hi) + arhi2);
+                    const batch_type poly = fma(ar2, fma(ar2, fma(r, batch_type(0x1.0002b8b263fc3p+0), batch_type(-0x1.2495b9b4845e9p+0)), fma(r, batch_type(-0x1.555555529a47ap-1), batch_type(0x1.999999959554ep-1))),
+                                                fma(r, batch_type(0x1.0000000000006p-1), batch_type(-0x1.5555555555560p-1)));
+                    return dd::fast_two_sum(hi, lo1 + lo2 + lo3 + lo4 + ar3 * poly);
+                }
+
+                // x^y for positive finite x and finite y
+                static XSIMD_INLINE batch_type compute(batch_type const& x, batch_type const& y) noexcept
+                {
+                    const pair l = log(x);
+                    pair p = dd::two_prod(y, l.hi);
+                    p.lo += y * l.lo;
+                    // past these the result is 0 or inf whatever the low part is
+                    const auto inside = p.hi > batch_type(-746.) && p.hi < batch_type(710.);
+                    if (!all(inside))
+                    {
+                        p.hi = select(inside, p.hi, select(p.hi < batch_type(0.), batch_type(-746.), batch_type(710.)));
+                        p.lo = select(inside, p.lo, batch_type(0.));
+                    }
+                    batch_type k;
+                    const pair ex = dd::exp(p, k);
+                    // two steps, as 2^k alone may overflow or underflow
+                    const batch_type k1 = floor(k * batch_type(0.5));
+                    return dd::exact(ex.hi * pow2_integral(k1)) * pow2_integral(k - k1);
+                }
+            };
+            template <class A>
+            struct pow_float
+            {
+                using batch_type = batch<float, A>;
+
+                struct pair
+                {
+                    batch_type hi, lo;
+                };
+
+                static XSIMD_INLINE batch_type exact(batch_type x) noexcept
+                {
+                    reassociation_barrier(x, "pow error term");
+                    return x;
+                }
+
+                static XSIMD_INLINE pair two_prod(batch_type const& a, batch_type const& b) noexcept
+                {
+                    batch_type p = exact(a * b);
+                    hide_product(p);
+                    if constexpr (has_fused_fma<A>)
+                    {
+                        return { p, fms(a, b, p) };
+                    }
+                    else
+                    {
+                        // Dekker, splitting by masking so that contraction cannot break it
+                        const batch_type mask = ::xsimd::bitwise_cast<float>(batch<uint32_t, A>(0xfffff000u));
+                        const batch_type ah = a & mask, al = a - ah;
+                        const batch_type bh = b & mask, bl = b - bh;
+                        const batch_type e = exact(ah * bh - p);
+                        return { p, exact(exact(e + ah * bl) + al * bh) + al * bl };
+                    }
+                }
+
+                // log(x) for positive finite x, as hi + lo
+                static XSIMD_INLINE pair log(batch_type const& x) noexcept
+                {
+                    using int_type = batch<int32_t, A>;
+                    const auto subnormal = x < batch_type(0x1p-126f);
+                    const batch_type scaled = x * select(subnormal, batch_type(0x1p23f), batch_type(1.f));
+                    // x = 2^k m with m in [sqrt(2)/2, sqrt(2))
+                    const int_type ix = ::xsimd::bitwise_cast<int32_t>(scaled);
+                    const int_type tmp = ix - int_type(0x3f3504f3);
+                    const batch_type m = ::xsimd::bitwise_cast<float>(ix - (tmp & int_type(~0x7fffff)));
+                    const batch_type k = to_float(tmp >> 23) - select(subnormal, batch_type(23.f), batch_type(0.f));
+
+                    // log(m) = 2 atanh(s) with s = f / (2 + f) = s.hi + sl
+                    const batch_type f = m - batch_type(1.f);
+                    const batch_type t = exact(batch_type(2.f) + f);
+                    const batch_type tl = f - exact(t - batch_type(2.f));
+                    const batch_type s = f / t;
+                    const pair st = two_prod(s, t);
+                    const batch_type sl = (exact(exact(f - st.hi) - st.lo) - s * tl) / t;
+                    const batch_type z = s * s;
+                    const batch_type poly = z * fma(z, fma(z, fma(z, fma(z, batch_type(2.f / 11.f), batch_type(2.f / 9.f)), batch_type(2.f / 7.f)), batch_type(2.f / 5.f)), batch_type(2.f / 3.f));
+
+                    // k * ln2_hi is exact, and is 0 or larger than 2 s
+                    const batch_type a = k * batch_type(0x1.62e4000000000p-1f);
+                    const batch_type b = s + s;
+                    const batch_type sum = exact(a + b);
+                    const batch_type err = exact(b - exact(sum - a));
+                    const batch_type low = err + fma(k, batch_type(0x1.7f7d1c0000000p-20f), fma(s, poly, sl * (batch_type(2.f) + z + z)));
+                    const batch_type h = exact(sum + low);
+                    return { h, exact(low - exact(h - sum)) };
+                }
+
+                // x^y for positive finite x and finite y
+                static XSIMD_INLINE batch_type compute(batch_type const& x, batch_type const& y) noexcept
+                {
+                    const pair l = log(x);
+                    pair p = two_prod(y, l.hi);
+                    p.lo += y * l.lo;
+                    const auto inside = abs(p.hi) < batch_type(200.f);
+                    if (!all(inside))
+                    {
+                        p.hi = select(inside, p.hi, select(p.hi < batch_type(0.f), batch_type(-200.f), batch_type(200.f)));
+                        p.lo = select(inside, p.lo, batch_type(0.f));
+                    }
+                    const batch_type w = exp(p.hi);
+                    // inf * 0 would be NaN
+                    batch_type result = select(w > batch_type(std::numeric_limits<float>::max()), w, fma(w, p.lo, w));
+                    const auto deep = p.hi < batch_type(-87.f);
+                    if (any(deep))
+                    {
+                        // exp flushes to 0 before its result becomes subnormal
+                        const batch_type h = exp(p.hi * batch_type(0.5f));
+                        result = select(deep, h * fma(h, p.lo, h), result);
+                    }
+                    return result;
+                }
+            };
+
+            template <class A>
+            XSIMD_INLINE batch<float, A> pow_magnitude(batch<float, A> const& x, batch<float, A> const& y) noexcept
+            {
+                return pow_float<A>::compute(x, y);
+            }
+
+            template <class A>
+            XSIMD_INLINE batch<double, A> pow_magnitude(batch<double, A> const& x, batch<double, A> const& y) noexcept
+            {
+                return pow_double<A>::compute(x, y);
+            }
+        }
     }
 
 }
