@@ -988,7 +988,8 @@ namespace xsimd
                 i_type ik = to_int(k1);
                 batch_type two2mk = ::xsimd::bitwise_cast<float>((constants::maxexponent<batch_type>() - ik) << constants::nmb<batch_type>());
                 batch_type y = batch_type(1.) - two2mk - (e - x);
-                return ldexp(fma(y, k - k1, y), ik);
+                const batch_type scaled = ldexp(y, ik);
+                return select(k > k1, scaled + scaled, scaled);
             }
 
             template <class A>
@@ -1018,7 +1019,8 @@ namespace xsimd
                 batch_type ct1 = batch_type(1.) - two2mk - (e - x);
                 batch_type ct2 = ++(x - (e + two2mk));
                 batch_type y = select(k < batch_type(20.), ct1, ct2);
-                return ldexp(fma(y, k - k1, y), ik);
+                const batch_type scaled = ldexp(y, ik);
+                return select(k > k1, scaled + scaled, scaled);
             }
 
         }

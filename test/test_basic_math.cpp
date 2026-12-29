@@ -194,7 +194,7 @@ TEST_CASE_TEMPLATE("[math edge cases]", B, BATCH_FLOAT_TYPES)
 
     SUBCASE("the exp family is finite up to the overflow limit")
     {
-        const bool single = std::is_same<T, float>::value;
+        const bool single = sizeof(T) == sizeof(float);
         const T top = single ? T(88.72) : T(709.782);
         const T top2 = single ? T(127.99) : T(1023.99);
         const T top10 = single ? T(38.53) : T(308.254);
