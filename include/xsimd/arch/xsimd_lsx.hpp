@@ -648,6 +648,13 @@ namespace xsimd
             }
         }
 
+        // mask
+        template <class A, class T>
+        XSIMD_INLINE uint64_t mask(batch_bool<T, A> const& self, requires_arch<lsx>) noexcept
+        {
+            return detail::lsx_mask<T>(self.data);
+        }
+
         // max/min
         template <class A, class T, class = std::enable_if_t<std::is_integral_v<T>>>
         XSIMD_INLINE batch<T, A> max(batch<T, A> const& self, batch<T, A> const& other, requires_arch<lsx>) noexcept
