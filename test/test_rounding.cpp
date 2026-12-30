@@ -167,4 +167,22 @@ TEST_CASE_TEMPLATE("[rounding]", B, BATCH_FLOAT_TYPES)
     rounding_test<B> Test;
     Test.test_rounding_functions();
 }
+
+TEST_CASE_TEMPLATE("[rounding] keeps sign", B, BATCH_FLOAT_TYPES)
+{
+    using T = typename B::value_type;
+    // volatile: nothing may be computed at compile time.
+    static volatile T const minus_half = T(-0.5);
+    static volatile T const minus_quarter = T(-0.25);
+    static volatile T const minus_zero = T(-0.0);
+
+    // Rounding keeps the sign of the input, also when the result is zero.
+    CHECK(std::signbit(xsimd::ceil(B(minus_half)).get(0)));
+    CHECK(std::signbit(xsimd::trunc(B(minus_half)).get(0)));
+    CHECK(std::signbit(xsimd::round(B(minus_quarter)).get(0)));
+    CHECK(std::signbit(xsimd::nearbyint(B(minus_quarter)).get(0)));
+    CHECK(std::signbit(xsimd::rint(B(minus_quarter)).get(0)));
+    CHECK(std::signbit(xsimd::floor(B(minus_zero)).get(0)));
+    CHECK(std::signbit(xsimd::ceil(B(minus_zero)).get(0)));
+}
 #endif
