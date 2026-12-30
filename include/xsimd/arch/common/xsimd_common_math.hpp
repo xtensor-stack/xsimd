@@ -1046,7 +1046,16 @@ namespace xsimd
         template <class A, class T>
         XSIMD_INLINE batch<T, A> fdim(batch<T, A> const& self, batch<T, A> const& other, requires_arch<common>) noexcept
         {
-            return fmax(batch<T, A>(0), self - other);
+            if constexpr (std::is_floating_point_v<T>)
+            {
+                // Keep unordered differences (NaN), but return +0 for equal operands,
+                // including equal infinities and signed zeros.
+                return select(self <= other, batch<T, A>(0), self - other);
+            }
+            else
+            {
+                return fmax(batch<T, A>(0), self - other);
+            }
         }
 
         // fmod

@@ -180,4 +180,38 @@ TEST_CASE_TEMPLATE("[basic math tests]", B, BATCH_MATH_TYPES)
 #endif
     SUBCASE("nextafter") { Test.test_nextafter(); }
 }
+
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[fdim special values]", B, BATCH_FLOAT_TYPES)
+{
+    using T = typename B::value_type;
+    const T nan = std::numeric_limits<T>::quiet_NaN();
+    const T inf = std::numeric_limits<T>::infinity();
+    const std::array<T, 8> xs = { nan, T(1), inf, -inf, T(-0.0), T(0.0), T(3), T(1) };
+    const std::array<T, 8> ys = { T(1), nan, inf, -inf, T(0.0), T(-0.0), T(1), T(3) };
+    for (size_t offset = 0; offset < xs.size(); offset += B::size)
+    {
+        std::array<T, B::size> lhs, rhs;
+        for (size_t i = 0; i < B::size; ++i)
+        {
+            lhs[i] = xs[(offset + i) % xs.size()];
+            rhs[i] = ys[(offset + i) % ys.size()];
+        }
+        const B res = xsimd::fdim(B::load_unaligned(lhs.data()), B::load_unaligned(rhs.data()));
+        for (size_t i = 0; i < B::size && offset + i < xs.size(); ++i)
+        {
+            const T expected = std::fdim(lhs[i], rhs[i]);
+            if (std::isnan(expected))
+            {
+                CHECK(std::isnan(res.get(i)));
+            }
+            else
+            {
+                CHECK_EQ(res.get(i), expected);
+                CHECK_EQ(std::signbit(res.get(i)), std::signbit(expected));
+            }
+        }
+    }
+}
+#endif
 #endif
