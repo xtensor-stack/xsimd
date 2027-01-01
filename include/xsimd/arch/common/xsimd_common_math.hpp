@@ -1954,73 +1954,26 @@ namespace xsimd
         }
 
         // nextafter
-        namespace detail
-        {
-            template <class T, class A, bool is_int = std::is_integral_v<T>>
-            struct nextafter_kernel
-            {
-                using batch_type = batch<T, A>;
-
-                static XSIMD_INLINE batch_type next(batch_type const& b) noexcept
-                {
-                    return b;
-                }
-
-                static XSIMD_INLINE batch_type prev(batch_type const& b) noexcept
-                {
-                    return b;
-                }
-            };
-
-            template <class T, class A>
-            struct bitwise_cast_batch;
-
-            template <class A>
-            struct bitwise_cast_batch<float, A>
-            {
-                using type = batch<int32_t, A>;
-            };
-
-            template <class A>
-            struct bitwise_cast_batch<double, A>
-            {
-                using type = batch<int64_t, A>;
-            };
-
-            template <class T, class A>
-            struct nextafter_kernel<T, A, false>
-            {
-                using batch_type = batch<T, A>;
-                using int_batch = typename bitwise_cast_batch<T, A>::type;
-                using int_type = typename int_batch::value_type;
-
-                static XSIMD_INLINE batch_type next(const batch_type& b) noexcept
-                {
-                    batch_type n = ::xsimd::bitwise_cast<T>(::xsimd::bitwise_cast<int_type>(b) + int_type(1));
-#ifdef __FAST_MATH__
-                    return n;
-#else
-                    return select(b == constants::infinity<batch_type>(), b, n);
-#endif
-                }
-
-                static XSIMD_INLINE batch_type prev(const batch_type& b) noexcept
-                {
-                    batch_type p = ::xsimd::bitwise_cast<T>(::xsimd::bitwise_cast<int_type>(b) - int_type(1));
-#ifdef __FAST_MATH__
-                    return p;
-#else
-                    return select(b == constants::minusinfinity<batch_type>(), b, p);
-#endif
-                }
-            };
-        }
         template <class A, class T>
         XSIMD_INLINE batch<T, A> nextafter(batch<T, A> const& from, batch<T, A> const& to, requires_arch<common>) noexcept
         {
-            using kernel = detail::nextafter_kernel<T, A>;
-            return select(from == to, from,
-                          select(to > from, kernel::next(from), kernel::prev(from)));
+            if constexpr (std::is_integral_v<T>)
+                return from;
+            else
+            {
+                using batch_type = batch<T, A>;
+                using U = as_unsigned_integer_t<T>;
+                const auto zero = batch_type(0.);
+                const auto bits = ::xsimd::bitwise_cast<U>(from);
+                // For negative numbers, incrementing the encoding steps toward -infinity.
+                const auto increment = (to > from) != (from < zero);
+                auto result = select(increment, ::xsimd::bitwise_cast<T>(bits + U(1)), ::xsimd::bitwise_cast<T>(bits - U(1)));
+                result = select(from == zero, copysign(batch_type(std::numeric_limits<T>::denorm_min()), to), result);
+#ifndef XSIMD_NO_NANS
+                result = select(isnan(from) || isnan(to), constants::nan<batch_type>(), result);
+#endif
+                return select(from == to, to, result);
+            }
         }
 
         // pow
