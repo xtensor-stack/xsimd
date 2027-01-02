@@ -1598,6 +1598,39 @@ namespace xsimd
             return _mm_xor_pd(self, other);
         }
 
+        // popcount
+        template <class A, class T, class = std::enable_if_t<std::is_integral_v<T>>>
+        XSIMD_INLINE batch<T, A> popcount(batch<T, A> const& self, requires_arch<sse2>) noexcept
+        {
+            // SWAR fold to per-byte counts, after popcount64b from Hacker's
+            // Delight, vectorized as in Wojciech Muła's popcnt_SSE_bit_parallel,
+            // https://github.com/WojciechMula/sse-popcount. The byte shifts need
+            // no mask of their own, since every bit they leak across a byte
+            // boundary falls under one of the three masks the fold already
+            // applies.
+            __m128i const m1 = _mm_set1_epi8(0x55);
+            __m128i const m2 = _mm_set1_epi8(0x33);
+            __m128i const m4 = _mm_set1_epi8(0x0f);
+            __m128i x = _mm_sub_epi8(self, _mm_and_si128(_mm_srli_epi16(self, 1), m1));
+            x = _mm_add_epi8(_mm_and_si128(x, m2), _mm_and_si128(_mm_srli_epi16(x, 2), m2));
+            __m128i const counts = _mm_and_si128(_mm_add_epi8(x, _mm_srli_epi16(x, 4)), m4);
+            // PSADBW sums the eight byte counts of a 64-bit element in one
+            // instruction, which the shift-and-mask fold needs nine to do
+            if constexpr (sizeof(T) == 1)
+                return counts;
+            else if constexpr (sizeof(T) == 8)
+                return _mm_sad_epu8(counts, _mm_setzero_si128());
+            else
+            {
+                __m128i const pairs = _mm_and_si128(_mm_add_epi8(counts, _mm_srli_epi16(counts, 8)), _mm_set1_epi16(0xff));
+                if constexpr (sizeof(T) == 2)
+                    return pairs;
+                // PMADDWD adds the two halves of a 32-bit element in one instruction
+                else
+                    return _mm_madd_epi16(pairs, _mm_set1_epi16(1));
+            }
+        }
+
         // reciprocal
         template <class A>
         XSIMD_INLINE batch<float, A> reciprocal(batch<float, A> const& self,
@@ -2234,50 +2267,6 @@ namespace xsimd
         XSIMD_INLINE batch<int16_t, A> swizzle(batch<int16_t, A> const& self, batch_constant<uint16_t, A, V0, V1, V2, V3, V4, V5, V6, V7> mask, requires_arch<sse2>) noexcept
         {
             return bitwise_cast<int16_t>(swizzle(bitwise_cast<uint16_t>(self), mask, sse2 {}));
-        }
-
-        // transpose
-        template <class A>
-        XSIMD_INLINE void transpose(batch<float, A>* matrix_begin, batch<float, A>* matrix_end, requires_arch<sse2>) noexcept
-        {
-            assert((matrix_end - matrix_begin == batch<float, A>::size) && "correctly sized matrix");
-            (void)matrix_end;
-            auto r0 = matrix_begin[0], r1 = matrix_begin[1], r2 = matrix_begin[2], r3 = matrix_begin[3];
-            _MM_TRANSPOSE4_PS(r0, r1, r2, r3);
-            matrix_begin[0] = r0;
-            matrix_begin[1] = r1;
-            matrix_begin[2] = r2;
-            matrix_begin[3] = r3;
-        }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<uint32_t, A>* matrix_begin, batch<uint32_t, A>* matrix_end, requires_arch<sse2>) noexcept
-        {
-            transpose(reinterpret_cast<batch<float, A>*>(matrix_begin), reinterpret_cast<batch<float, A>*>(matrix_end), A {});
-        }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<int32_t, A>* matrix_begin, batch<int32_t, A>* matrix_end, requires_arch<sse2>) noexcept
-        {
-            transpose(reinterpret_cast<batch<float, A>*>(matrix_begin), reinterpret_cast<batch<float, A>*>(matrix_end), A {});
-        }
-
-        template <class A>
-        XSIMD_INLINE void transpose(batch<double, A>* matrix_begin, batch<double, A>* matrix_end, requires_arch<sse2>) noexcept
-        {
-            assert((matrix_end - matrix_begin == batch<double, A>::size) && "correctly sized matrix");
-            (void)matrix_end;
-            auto r0 = matrix_begin[0], r1 = matrix_begin[1];
-            matrix_begin[0] = _mm_unpacklo_pd(r0, r1);
-            matrix_begin[1] = _mm_unpackhi_pd(r0, r1);
-        }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<uint64_t, A>* matrix_begin, batch<uint64_t, A>* matrix_end, requires_arch<sse2>) noexcept
-        {
-            transpose(reinterpret_cast<batch<double, A>*>(matrix_begin), reinterpret_cast<batch<double, A>*>(matrix_end), A {});
-        }
-        template <class A>
-        XSIMD_INLINE void transpose(batch<int64_t, A>* matrix_begin, batch<int64_t, A>* matrix_end, requires_arch<sse2>) noexcept
-        {
-            transpose(reinterpret_cast<batch<double, A>*>(matrix_begin), reinterpret_cast<batch<double, A>*>(matrix_end), A {});
         }
 
         // trunc

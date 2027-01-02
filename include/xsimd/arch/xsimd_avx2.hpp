@@ -572,12 +572,23 @@ namespace xsimd
             return _mm256_i32gather_epi32(reinterpret_cast<const int*>(src), index, sizeof(T));
         }
 
-        template <class T, class A, class U, detail::enable_sized_integral_t<T, 8> = 0, detail::enable_sized_integral_t<U, 8> = 0>
+        template <class T, class A, class U, detail::enable_sized_integral_t<T, 8> = 0, detail::enable_integral_t<U> = 0>
         XSIMD_INLINE batch<T, A> gather(batch<T, A> const&, T const* src, batch<U, A> const& index,
                                         kernel::requires_arch<avx2>) noexcept
         {
-            // scatter for this one is AVX512F+AVX512VL
-            return _mm256_i64gather_epi64(reinterpret_cast<const long long int*>(src), index, sizeof(T));
+            if constexpr (sizeof(U) == 4)
+            {
+                // vpgatherdq reads 4 int32 offsets: the low half of the index register
+                const __m128i narrow = _mm256_castsi256_si128(index);
+                if constexpr (std::is_signed_v<U>)
+                    return _mm256_i32gather_epi64(reinterpret_cast<const long long int*>(src), narrow, sizeof(T));
+                else
+                    return _mm256_i64gather_epi64(reinterpret_cast<const long long int*>(src), _mm256_cvtepu32_epi64(narrow), sizeof(T));
+            }
+            else
+            {
+                return _mm256_i64gather_epi64(reinterpret_cast<const long long int*>(src), index, sizeof(T));
+            }
         }
 
         template <class A, class U,
@@ -961,6 +972,40 @@ namespace xsimd
                                                { return batch<uint64_t, A>(_mm256_mul_epu32(a, b)); });
         }
 
+        // popcount
+        template <class A, class T, class = std::enable_if_t<std::is_integral_v<T>>>
+        XSIMD_INLINE batch<T, A> popcount(batch<T, A> const& self, requires_arch<avx2>) noexcept
+        {
+            // per-byte counts from a nibble lookup indexed by VPSHUFB, after
+            // Wojciech Muła, http://0x80.pl/notesen/2008-05-24-sse-popcount.html
+            __m256i const low_mask = _mm256_set1_epi8(0x0f);
+            __m256i const lo = _mm256_and_si256(self, low_mask);
+            __m256i const hi = _mm256_and_si256(_mm256_srli_epi16(self, 4), low_mask);
+            if constexpr (sizeof(T) == 8)
+            {
+                // tables biased by +4 and -4 turn the VPSADBW difference into the
+                // per-byte count: |(c_lo+4) - (4-c_hi)| = c_lo + c_hi, and VPSADBW
+                // sums |a-b| over each block of eight bytes, so one instruction
+                // adds the nibble counts and sums the eight bytes,
+                // after https://github.com/kimwalisch/libpopcnt
+                __m256i const lookup_lo = _mm256_broadcastsi128_si256(_mm_setr_epi8(4, 5, 5, 6, 5, 6, 6, 7, 5, 6, 6, 7, 6, 7, 7, 8));
+                __m256i const lookup_hi = _mm256_broadcastsi128_si256(_mm_setr_epi8(4, 3, 3, 2, 3, 2, 2, 1, 3, 2, 2, 1, 2, 1, 1, 0));
+                return _mm256_sad_epu8(_mm256_shuffle_epi8(lookup_lo, lo), _mm256_shuffle_epi8(lookup_hi, hi));
+            }
+            else
+            {
+                __m256i const lookup = _mm256_broadcastsi128_si256(_mm_setr_epi8(0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4));
+                __m256i const counts = _mm256_add_epi8(_mm256_shuffle_epi8(lookup, lo), _mm256_shuffle_epi8(lookup, hi));
+                // wider elements sum their byte counts
+                if constexpr (sizeof(T) == 1)
+                    return counts;
+                else if constexpr (sizeof(T) == 2)
+                    return _mm256_maddubs_epi16(counts, _mm256_set1_epi8(1));
+                else
+                    return _mm256_madd_epi16(_mm256_maddubs_epi16(counts, _mm256_set1_epi8(1)), _mm256_set1_epi16(1));
+            }
+        }
+
         // reduce_add
         template <class A, class T, class = std::enable_if_t<std::is_integral_v<T>>>
         XSIMD_INLINE T reduce_add(batch<T, A> const& self, requires_arch<avx2>) noexcept
@@ -1297,7 +1342,35 @@ namespace xsimd
             }
         }
 
-        // swizzle (dynamic mask) on 8 and 16 bits; see avx for 32 and 64 bits versions
+        // swizzle (dynamic indices)
+        template <class A>
+        XSIMD_INLINE batch<float, A> swizzle(batch<float, A> const& self, batch<uint32_t, A> indices, requires_arch<avx2>) noexcept
+        {
+            return _mm256_permutevar8x32_ps(self, indices);
+        }
+
+        template <class A, typename T, detail::enable_sized_integral_t<T, 4> = 0>
+        XSIMD_INLINE batch<T, A> swizzle(batch<T, A> const& self, batch<uint32_t, A> const& indices, requires_arch<avx2>) noexcept
+        {
+            return _mm256_permutevar8x32_epi32(self, indices);
+        }
+
+        template <class A, typename T, detail::enable_sized_integral_t<T, 8> = 0>
+        XSIMD_INLINE batch<T, A> swizzle(batch<T, A> const& self, batch<uint64_t, A> const& indices, requires_arch<avx2>) noexcept
+        {
+            // A 64 bits index i selects the 32 bits pair (2i, 2i + 1).
+            __m256i lo = _mm256_shuffle_epi32(indices, _MM_SHUFFLE(2, 2, 0, 0));
+            __m256i expanded_indices = _mm256_add_epi32(_mm256_add_epi32(lo, lo), _mm256_setr_epi32(0, 1, 0, 1, 0, 1, 0, 1));
+            return _mm256_permutevar8x32_epi32(self, expanded_indices);
+        }
+
+        template <class A>
+        XSIMD_INLINE batch<double, A> swizzle(batch<double, A> const& self, batch<uint64_t, A> indices, requires_arch<avx2> req) noexcept
+        {
+            return bitwise_cast<double>(swizzle(bitwise_cast<uint64_t>(self), indices, req));
+        }
+
+        // swizzle (dynamic mask) on 8 and 16 bits
         template <class A>
         XSIMD_INLINE batch<uint8_t, A> swizzle(batch<uint8_t, A> const& self, batch<uint8_t, A> mask, requires_arch<avx2>) noexcept
         {

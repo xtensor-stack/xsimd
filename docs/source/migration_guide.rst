@@ -18,6 +18,25 @@
    }
    </style>
 
+From 9.x to 10.x
+================
+
+Replacing ``xsimd::transform``
+------------------------------
+
+``xsimd::transform`` was removed in version 10.0.0 because STL-like algorithms
+are outside the scope of xsimd's SIMD primitives.
+
+For STL-like vectorized algorithms, see the separate
+`xsimd-algorithm <https://github.com/xtensor-stack/xsimd-algorithm/>`_ project.
+
+Otherwise, ``xsimd::transform`` can be replaced by a loop over the input, one
+batch at a time: each iteration loads a batch, applies the operation to it, and
+stores the result. The elements left over when the size is not a multiple of the
+batch size are processed by a scalar loop. Writing this loop explicitly also
+makes the choice between aligned and unaligned memory accesses visible.
+:ref:`Writing Vectorized Code` shows a complete example.
+
 From 7.x to 8.x
 ===============
 

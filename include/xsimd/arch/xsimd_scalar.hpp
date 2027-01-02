@@ -13,6 +13,7 @@
 #define XSIMD_SCALAR_HPP
 
 #include "../config/xsimd_macros.hpp"
+#include "./common/xsimd_common_bit.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -408,6 +409,14 @@ namespace xsimd
         return +x;
     }
 
+    // returns T rather than int, so that the scalar and the batch overload agree
+    template <class T>
+    XSIMD_INLINE T popcount(T x) noexcept
+    {
+        static_assert(std::is_unsigned_v<T> && !std::is_same_v<T, bool>, "popcount requires an unsigned integral type");
+        return T(detail::popcount(x));
+    }
+
     XSIMD_INLINE float reciprocal(float const& x) noexcept
     {
         return 1.f / x;
@@ -692,7 +701,9 @@ namespace xsimd
         {
             using T = typename C::value_type;
             C u = C(1.) + val;
-            return u == C(1.) ? val : (u.real() <= T(0.) ? log(u) : log(u) * val / (u - C(1.)));
+            C res = u == C(1.) ? val : (u.real() <= T(0.) ? log(u) : log(u) * val / (u - C(1.)));
+            // Im(log(1 + z)) has the sign of Im(z), which the operations above lose for an imaginary -0.
+            return C(res.real(), std::copysign(res.imag(), val.imag()));
         }
     }
 

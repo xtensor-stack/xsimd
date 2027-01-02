@@ -56,11 +56,6 @@ namespace xsimd
         return bit_cast<double>((uint64_t)DOUBLE);      \
     }
 
-// Under fast-math, GCC might replace signmask (minus zero) by zero
-#if defined(__FAST_MATH__) && defined(__GNUC__) && !defined(__clang__)
-#pragma GCC push_options
-#pragma GCC optimize("signed-zeros")
-#endif
 #ifndef __FAST_MATH__
         XSIMD_DEFINE_CONSTANT(infinity, (std::numeric_limits<float>::infinity()), (std::numeric_limits<double>::infinity()))
         XSIMD_DEFINE_CONSTANT(minusinfinity, (-infinity<float>()), (-infinity<double>()))
@@ -110,9 +105,6 @@ namespace xsimd
         XSIMD_DEFINE_CONSTANT_HEX(twoopi, 0x3f22f983, 0x3fe45f306dc9c883)
         XSIMD_DEFINE_CONSTANT(twotonmb, 8388608.0f, 4503599627370496.0)
         XSIMD_DEFINE_CONSTANT_HEX(twotonmbo3, 0x3ba14518, 0x3ed428a2f98d7286)
-#if defined(__FAST_MATH__) && defined(__GNUC__) && !defined(__clang__)
-#pragma GCC pop_options
-#endif
 
 #undef XSIMD_DEFINE_CONSTANT
 #undef XSIMD_DEFINE_CONSTANT_HEX

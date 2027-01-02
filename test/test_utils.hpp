@@ -468,6 +468,48 @@ namespace detail
         }                                                                   \
     } while (0)
 
+namespace detail
+{
+    template <class B, class F>
+    void check_complex_cases(const char* name, const std::vector<std::complex<double>>& inputs,
+                             const std::vector<std::complex<double>>& expected, const std::vector<double>& cond, F f)
+    {
+        using T = typename B::value_type::value_type;
+        const bool sizes_match = expected.size() == inputs.size() && cond.size() == inputs.size();
+        if (!sizes_match)
+        {
+            FAIL_CHECK(name << ": inputs, expected and cond must have the same size");
+            return;
+        }
+        for (size_t k = 0; k < inputs.size(); ++k)
+        {
+            const std::complex<double> z = inputs[k];
+            const std::complex<double> e = expected[k];
+            const auto r = f(B(typename B::value_type(T(z.real()), T(z.imag())))).get(0);
+            const std::complex<double> out(r.real(), r.imag());
+            const double allowed = 4 * cond[k] * std::numeric_limits<T>::epsilon() * std::abs(e);
+#ifdef __FAST_MATH__
+            const bool ok = std::abs(out - e) <= allowed; // no infinite values with fast-math
+#else
+            bool ok = std::isinf(e.real()) || std::isinf(e.imag()) ? out == e : std::abs(out - e) <= allowed;
+            // zeros must have the right sign (fast-math ignores it)
+            ok = ok && (e.real() != 0 || std::signbit(out.real()) == std::signbit(e.real()));
+            ok = ok && (e.imag() != 0 || std::signbit(out.imag()) == std::signbit(e.imag()));
+#endif
+            if (!ok)
+            {
+                std::ostringstream msg;
+                msg << std::setprecision(std::numeric_limits<double>::max_digits10) << name << z << " = " << out << ", expected " << e;
+                FAIL_CHECK(msg.str());
+            }
+        }
+    }
+}
+
+// Checks xsimd::f at inputs against expected, within cond (see detail::check_complex_cases), for the value type of B.
+#define CHECK_COMPLEX_CASES(B, f, inputs, expected, cond) \
+    ::detail::check_complex_cases<B>(#f, inputs, expected, cond, [](const B& z) { return xsimd::f(z); })
+
 /***********************
  * Testing types lists *
  ***********************/

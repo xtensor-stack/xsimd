@@ -679,7 +679,7 @@ namespace xsimd
     template <class T, class A>
     template <class... Ts>
     XSIMD_INLINE batch<T, A>::batch(T val0, T val1, Ts... vals) noexcept
-        : batch(kernel::set<A>(batch {}, A {}, val0, val1, static_cast<T>(vals)...))
+        : batch(kernel::set(batch {}, A {}, val0, val1, static_cast<T>(vals)...))
     {
         detail::static_check_supported_config<T, A>();
         static_assert(sizeof...(Ts) + 2 == size, "The constructor requires as many arguments as batch elements.");
@@ -907,6 +907,9 @@ namespace xsimd
     /**
      * Create a new batch gathering elements starting at address \c src and
      * offset by each element in \c index.
+     * When gathering 64-bit integers of type \c T using 32-bit integer indices,
+     * only the first \c size offsets are used, in lane order. Constructing
+     * \c index with \c load_unaligned requires a full batch of readable indices.
      * If \c T is not of the same size as \c U, a \c static_cast is performed
      * at element gather time.
      */
@@ -916,6 +919,9 @@ namespace xsimd
     {
         detail::static_check_supported_config<T, A>();
         static_assert(std::is_convertible_v<T, U>, "Can't convert from src to this batch's type!");
+        static_assert(batch<V, A>::size == size
+                          || (std::is_same_v<T, U> && std::is_integral_v<T> && sizeof(T) == 8 && std::is_integral_v<V> && sizeof(V) == 4),
+                      "gather requires one offset per result lane or 32-bit integer offsets for 64-bit integer elements");
         return kernel::gather(batch {}, src, index, A {});
     }
 
@@ -1215,7 +1221,7 @@ namespace xsimd
     template <class T, class A>
     template <class... Ts>
     XSIMD_INLINE batch_bool<T, A>::batch_bool(bool val0, bool val1, Ts... vals) noexcept
-        : batch_bool(kernel::set<A>(batch_bool {}, A {}, val0, val1, static_cast<bool>(vals)...))
+        : batch_bool(make_register(std::index_sequence<> {}, val0, val1, static_cast<bool>(vals)...))
     {
         static_assert(sizeof...(Ts) + 2 == size, "The constructor requires as many arguments as batch elements.");
     }
@@ -1387,7 +1393,8 @@ namespace xsimd
     template <class... V>
     XSIMD_INLINE auto batch_bool<T, A>::make_register(std::index_sequence<>, V... v) noexcept -> register_type
     {
-        return kernel::set<A>(batch_bool<T, A>(), A {}, v...).data;
+        // no explicit template argument here: kernel::set<A> would instantiate unrelated register types
+        return kernel::set(batch_bool<T, A>(), A {}, v...).data;
     }
 
     /*******************************
@@ -1425,7 +1432,7 @@ namespace xsimd
     template <class T, class A>
     template <class... Ts>
     XSIMD_INLINE batch<std::complex<T>, A>::batch(value_type val0, value_type val1, Ts... vals) noexcept
-        : batch(kernel::set<A>(batch {}, A {}, val0, val1, static_cast<value_type>(vals)...))
+        : batch(kernel::set(batch {}, A {}, val0, val1, static_cast<value_type>(vals)...))
     {
         static_assert(sizeof...(Ts) + 2 == size, "as many arguments as batch elements");
     }
@@ -1657,7 +1664,7 @@ namespace xsimd
     template <class T, class A>
     template <bool i3ec, class... Ts>
     XSIMD_INLINE batch<std::complex<T>, A>::batch(xtl::xcomplex<T, T, i3ec> val0, xtl::xcomplex<T, T, i3ec> val1, Ts... vals) noexcept
-        : batch(kernel::set<A>(batch {}, A {}, val0, val1, static_cast<xtl::xcomplex<T, T, i3ec>>(vals)...))
+        : batch(kernel::set(batch {}, A {}, val0, val1, static_cast<xtl::xcomplex<T, T, i3ec>>(vals)...))
     {
         static_assert(sizeof...(Ts) + 2 == size, "as many arguments as batch elements");
     }

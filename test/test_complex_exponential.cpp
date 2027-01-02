@@ -213,4 +213,27 @@ TEST_CASE_TEMPLATE("[complex exponential]", B, BATCH_COMPLEX_TYPES)
         Test.test_sign();
     }
 }
+
+// Cases of issue 1432 that the fix changed, as in test_complex_trigonometric.cpp.
+TEST_CASE_TEMPLATE("[complex exponential issue 1432]", B, BATCH_COMPLEX_TYPES)
+{
+    using xsimd::constants::log_2;
+    using xsimd::constants::pi;
+
+    std::vector<std::complex<double>> inputs = {
+        { 1, -0. }, // imaginary part -0
+        { -2, -0. }, // the -0 sets the sign of Im log1p(z)
+    };
+    std::vector<std::complex<double>> expected = {
+        { log_2<double>(), -0. },
+        { 0., -pi<double>() },
+    };
+    std::vector<double> cond = { 1, 1 };
+#ifndef __FAST_MATH__ // no infinities with fast-math
+    inputs.push_back({ -1, 0. });
+    expected.push_back({ -std::numeric_limits<double>::infinity(), 0. });
+    cond.push_back(1);
+#endif
+    CHECK_COMPLEX_CASES(B, log1p, inputs, expected, cond);
+}
 #endif

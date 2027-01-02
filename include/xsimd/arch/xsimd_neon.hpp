@@ -2172,10 +2172,9 @@ namespace xsimd
          * transpose *
          *************/
         template <class A>
-        XSIMD_INLINE void transpose(batch<float, A>* matrix_begin, batch<float, A>* matrix_end, requires_arch<neon>) noexcept
+        XSIMD_INLINE void transpose(batch<float, A>* matrix_begin, [[maybe_unused]] batch<float, A>* matrix_end, requires_arch<neon>) noexcept
         {
             assert((matrix_end - matrix_begin == batch<float, A>::size) && "correctly sized matrix");
-            (void)matrix_end;
             auto r0 = matrix_begin[0], r1 = matrix_begin[1], r2 = matrix_begin[2], r3 = matrix_begin[3];
             auto t01 = vtrnq_f32(r0, r1);
             auto t23 = vtrnq_f32(r2, r3);
@@ -2185,10 +2184,9 @@ namespace xsimd
             matrix_begin[3] = vcombine_f32(vget_high_f32(t01.val[1]), vget_high_f32(t23.val[1]));
         }
         template <class A>
-        XSIMD_INLINE void transpose(batch<uint32_t, A>* matrix_begin, batch<uint32_t, A>* matrix_end, requires_arch<neon>) noexcept
+        XSIMD_INLINE void transpose(batch<uint32_t, A>* matrix_begin, [[maybe_unused]] batch<uint32_t, A>* matrix_end, requires_arch<neon>) noexcept
         {
             assert((matrix_end - matrix_begin == batch<uint32_t, A>::size) && "correctly sized matrix");
-            (void)matrix_end;
             auto r0 = matrix_begin[0], r1 = matrix_begin[1], r2 = matrix_begin[2], r3 = matrix_begin[3];
             auto t01 = vtrnq_u32(r0, r1);
             auto t23 = vtrnq_u32(r2, r3);
@@ -2198,10 +2196,9 @@ namespace xsimd
             matrix_begin[3] = vcombine_u32(vget_high_u32(t01.val[1]), vget_high_u32(t23.val[1]));
         }
         template <class A>
-        XSIMD_INLINE void transpose(batch<int32_t, A>* matrix_begin, batch<int32_t, A>* matrix_end, requires_arch<neon>) noexcept
+        XSIMD_INLINE void transpose(batch<int32_t, A>* matrix_begin, [[maybe_unused]] batch<int32_t, A>* matrix_end, requires_arch<neon>) noexcept
         {
             assert((matrix_end - matrix_begin == batch<int32_t, A>::size) && "correctly sized matrix");
-            (void)matrix_end;
             auto r0 = matrix_begin[0], r1 = matrix_begin[1], r2 = matrix_begin[2], r3 = matrix_begin[3];
             auto t01 = vtrnq_s32(r0, r1);
             auto t23 = vtrnq_s32(r2, r3);
@@ -2212,20 +2209,18 @@ namespace xsimd
         }
 
         template <class A, class T, detail::enable_sized_unsigned_t<T, 8> = 0>
-        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, batch<T, A>* matrix_end, requires_arch<neon>) noexcept
+        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, [[maybe_unused]] batch<T, A>* matrix_end, requires_arch<neon>) noexcept
         {
             assert((matrix_end - matrix_begin == batch<T, A>::size) && "correctly sized matrix");
-            (void)matrix_end;
             auto r0 = matrix_begin[0], r1 = matrix_begin[1];
             matrix_begin[0] = vcombine_u64(vget_low_u64(r0), vget_low_u64(r1));
             matrix_begin[1] = vcombine_u64(vget_high_u64(r0), vget_high_u64(r1));
         }
 
         template <class A, class T, detail::enable_sized_signed_t<T, 8> = 0>
-        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, batch<T, A>* matrix_end, requires_arch<neon>) noexcept
+        XSIMD_INLINE void transpose(batch<T, A>* matrix_begin, [[maybe_unused]] batch<T, A>* matrix_end, requires_arch<neon>) noexcept
         {
             assert((matrix_end - matrix_begin == batch<T, A>::size) && "correctly sized matrix");
-            (void)matrix_end;
             auto r0 = matrix_begin[0], r1 = matrix_begin[1];
             matrix_begin[0] = vcombine_s64(vget_low_s64(r0), vget_low_s64(r1));
             matrix_begin[1] = vcombine_s64(vget_high_s64(r0), vget_high_s64(r1));
@@ -3718,6 +3713,31 @@ namespace xsimd
         WRAP_MASK_OP(countr_one)
 
 #undef WRAP_MASK_OP
+
+        /************
+         * popcount *
+         ************/
+
+        template <class A, class T, class = std::enable_if_t<std::is_integral_v<T>>>
+        XSIMD_INLINE batch<T, A> popcount(batch<T, A> const& self, requires_arch<neon>) noexcept
+        {
+            // CNT counts bytes; wider elements fold them with pairwise widening
+            // adds, after Wojciech Muła's popcnt_neon_vcnt,
+            // https://github.com/WojciechMula/sse-popcount
+            uint8x16_t counts = vcntq_u8(bitwise_cast<uint8_t>(self).data);
+            if constexpr (sizeof(T) == 1)
+                return bitwise_cast<T>(batch<uint8_t, A>(counts));
+            else if constexpr (sizeof(T) == 2)
+                return bitwise_cast<T>(batch<uint16_t, A>(vpaddlq_u8(counts)));
+            else
+            {
+                uint32x4_t const wide = vpaddlq_u16(vpaddlq_u8(counts));
+                if constexpr (sizeof(T) == 4)
+                    return bitwise_cast<T>(batch<uint32_t, A>(wide));
+                else
+                    return bitwise_cast<T>(batch<uint64_t, A>(vpaddlq_u32(wide)));
+            }
+        }
     }
 
 }

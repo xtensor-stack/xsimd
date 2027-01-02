@@ -249,17 +249,7 @@ namespace xsimd
                                                            batch<uint64_t, A> const& y,
                                                            WMul mul_epu32) noexcept
             {
-                using B = batch<uint64_t, A>;
-                const B mask(uint64_t(0xffffffffULL));
-                // mul_epu32 uses only the low 32 bits, so low operands need no mask.
-                B xh = x >> 32;
-                B yh = y >> 32;
-                B ll = mul_epu32(x, y);
-                B lh = mul_epu32(x, yh);
-                B hl = mul_epu32(xh, y);
-                B hh = mul_epu32(xh, yh);
-                B mid = (ll >> 32) + (lh & mask) + (hl & mask);
-                return hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+                return mulhilo_u64_core<A>(x, y, mul_epu32).first;
             }
 
             // Signed variant: unsigned core + sign fixup via arithmetic shift-by-63.
@@ -285,15 +275,18 @@ namespace xsimd
             {
                 using B = batch<uint64_t, A>;
                 const B mask(uint64_t(0xffffffffULL));
+                // mul_epu32 uses only the low 32 bits, so low operands need no mask.
                 B xh = x >> 32;
                 B yh = y >> 32;
                 B ll = mul_epu32(x, y);
                 B lh = mul_epu32(x, yh);
                 B hl = mul_epu32(xh, y);
                 B hh = mul_epu32(xh, yh);
-                B mid = (ll >> 32) + (lh & mask) + (hl & mask);
-                B hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
-                B lo = (ll & mask) | (mid << 32);
+                // t and u cannot wrap: (2^32 - 1)^2 + (2^32 - 1) = 2^64 - 2^32.
+                B t = hl + (ll >> 32);
+                B u = lh + (t & mask);
+                B hi = hh + (t >> 32) + (u >> 32);
+                B lo = (ll & mask) | (u << 32);
                 return { hi, lo };
             }
         }
