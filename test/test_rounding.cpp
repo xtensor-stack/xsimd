@@ -14,6 +14,9 @@
 
 #include "test_utils.hpp"
 
+#include <cfenv>
+#include <vector>
+
 template <class B>
 struct rounding_test
 {
@@ -167,4 +170,69 @@ TEST_CASE_TEMPLATE("[rounding]", B, BATCH_FLOAT_TYPES)
     rounding_test<B> Test;
     Test.test_rounding_functions();
 }
+
+#ifndef __FAST_MATH__
+TEST_CASE_TEMPLATE("[rounding] current rounding mode", B, BATCH_FLOAT_TYPES)
+{
+    using value_type = typename B::value_type;
+    struct rounding_mode_guard
+    {
+        int saved = std::fegetround();
+        ~rounding_mode_guard() { std::fesetround(saved); }
+    } guard;
+
+    std::vector<value_type> input;
+    for (value_type sign : { value_type(1), value_type(-1) })
+    {
+        for (int quarters = 0; quarters <= 16; ++quarters)
+        {
+            input.push_back(sign * (value_type(quarters) / 4));
+        }
+        input.push_back(sign * std::ldexp(value_type(1), std::numeric_limits<value_type>::digits));
+        input.push_back(sign * (std::numeric_limits<value_type>::max)());
+        input.push_back(sign * std::numeric_limits<value_type>::infinity());
+        input.push_back(std::copysign(std::numeric_limits<value_type>::quiet_NaN(), sign));
+    }
+
+    for (int mode : { FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO })
+    {
+        if (std::fesetround(mode) != 0)
+        {
+            continue;
+        }
+        for (size_t offset = 0; offset < input.size(); offset += B::size)
+        {
+            std::array<value_type, B::size> values, nearby, rounded;
+            for (size_t lane = 0; lane < B::size; ++lane)
+            {
+                // Reload after changing the mode so arithmetic cannot be hoisted.
+                volatile value_type value = input[(offset + lane) % input.size()];
+                values[lane] = value;
+            }
+            B batch = B::load_unaligned(values.data());
+            xsimd::nearbyint(batch).store_unaligned(nearby.data());
+            xsimd::rint(batch).store_unaligned(rounded.data());
+            for (size_t lane = 0; lane < B::size; ++lane)
+            {
+                CAPTURE(mode);
+                CAPTURE(values[lane]);
+                volatile value_type value = values[lane];
+                const value_type reference = std::nearbyint(value);
+                if (std::isnan(reference))
+                {
+                    CHECK(std::isnan(nearby[lane]));
+                    CHECK(std::isnan(rounded[lane]));
+                }
+                else
+                {
+                    CHECK(nearby[lane] == reference);
+                    CHECK(rounded[lane] == reference);
+                    CHECK(std::signbit(nearby[lane]) == std::signbit(reference));
+                    CHECK(std::signbit(rounded[lane]) == std::signbit(reference));
+                }
+            }
+        }
+    }
+}
+#endif
 #endif

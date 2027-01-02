@@ -1908,10 +1908,11 @@ namespace xsimd
                 batch_type s = bitofsign(self);
                 batch_type v = self ^ s;
                 batch_type t2n = constants::twotonmb<batch_type>();
-                batch_type d0 = v + t2n;
-                detail::reassociation_barrier(d0, "prevent collapsing (v + 2^n) - 2^n back to v");
-                batch_type d = d0 - t2n;
-                return s ^ select(v < t2n, d, v);
+                // Zero for inputs that are already integral, inf or nan, so they pass through unchanged.
+                batch_type signed_t2n = select(v < t2n, t2n | s, batch_type(0.));
+                batch_type d0 = self + signed_t2n;
+                detail::reassociation_barrier(d0, "prevent collapsing (self + signed_t2n) - signed_t2n back to self");
+                return abs(d0 - signed_t2n) | s;
             }
         }
         template <class A>
