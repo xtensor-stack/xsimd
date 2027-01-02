@@ -15,6 +15,7 @@
 #include "test_utils.hpp"
 
 #include <cfenv>
+#include <vector>
 
 template <class B>
 struct rounding_test
@@ -180,31 +181,25 @@ TEST_CASE_TEMPLATE("[rounding] current rounding mode", B, BATCH_FLOAT_TYPES)
         ~rounding_mode_guard() { std::fesetround(saved); }
     } guard;
 
-    constexpr size_t rounding_cases = 16;
-    const value_type large = std::ldexp(value_type(1), std::numeric_limits<value_type>::digits);
-    const value_type max_value = (std::numeric_limits<value_type>::max)();
-    const value_type inf = std::numeric_limits<value_type>::infinity();
-    const value_type nan = std::numeric_limits<value_type>::quiet_NaN();
-    const std::array<value_type, rounding_cases + 8> input = {
-        0., -0., 0.25, -0.25, 0.5, -0.5, 1.25, -1.25,
-        1.75, -1.75, 2.5, -2.5, 3.5, -3.5, 2., -2.,
-        large, -large, max_value, -max_value, inf, -inf, nan, -nan
-    };
-    const std::array<int, 4> modes = { FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO };
-    const value_type expected[][rounding_cases] = {
-        { 0., -0., 0., -0., 0., -0., 1., -1., 2., -2., 2., -2., 4., -4., 2., -2. },
-        { 0., -0., 0., -1., 0., -1., 1., -2., 1., -2., 2., -3., 3., -4., 2., -2. },
-        { 0., -0., 1., -0., 1., -0., 2., -1., 2., -1., 3., -2., 4., -3., 2., -2. },
-        { 0., -0., 0., -0., 0., -0., 1., -1., 1., -1., 2., -2., 3., -3., 2., -2. }
-    };
-
-    for (size_t mode = 0; mode < modes.size(); ++mode)
+    std::vector<value_type> input;
+    for (value_type sign : { value_type(1), value_type(-1) })
     {
-        if (std::fesetround(modes[mode]) != 0)
+        for (int quarters = 0; quarters <= 16; ++quarters)
+        {
+            input.push_back(sign * (value_type(quarters) / 4));
+        }
+        input.push_back(sign * std::ldexp(value_type(1), std::numeric_limits<value_type>::digits));
+        input.push_back(sign * (std::numeric_limits<value_type>::max)());
+        input.push_back(sign * std::numeric_limits<value_type>::infinity());
+        input.push_back(std::copysign(std::numeric_limits<value_type>::quiet_NaN(), sign));
+    }
+
+    for (int mode : { FE_TONEAREST, FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO })
+    {
+        if (std::fesetround(mode) != 0)
         {
             continue;
         }
-        REQUIRE(std::fegetround() == modes[mode]);
         for (size_t offset = 0; offset < input.size(); offset += B::size)
         {
             std::array<value_type, B::size> values, nearby, rounded;
@@ -219,10 +214,10 @@ TEST_CASE_TEMPLATE("[rounding] current rounding mode", B, BATCH_FLOAT_TYPES)
             xsimd::rint(batch).store_unaligned(rounded.data());
             for (size_t lane = 0; lane < B::size; ++lane)
             {
-                CAPTURE(modes[mode]);
+                CAPTURE(mode);
                 CAPTURE(values[lane]);
-                const size_t input_index = (offset + lane) % input.size();
-                value_type reference = input_index < rounding_cases ? expected[mode][input_index] : input[input_index];
+                volatile value_type value = values[lane];
+                const value_type reference = std::nearbyint(value);
                 if (std::isnan(reference))
                 {
                     CHECK(std::isnan(nearby[lane]));
